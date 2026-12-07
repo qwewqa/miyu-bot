@@ -192,13 +192,18 @@ class Event(commands.Cog):
         minutes, seconds = divmod(rem, 60)
         return f"{days}d {hours}h {minutes}m"
 
+    DEFAULT_LEADERBOARD_API_URL = "https://150-136-80-37.sslip.io"
+
     def leaderboard_url(self, ctx: Union[PrefContext, Server]):
+        base_url = (
+            getattr(self.bot, "config", None) or {}
+        ).get("leaderboard_api_url", self.DEFAULT_LEADERBOARD_API_URL)
+        url = f"{base_url.rstrip('/')}/eventdata/t20?chart=true"
         if (
             isinstance(ctx, PrefContext) and ctx.preferences.server == Server.EN
         ) or ctx == Server.EN:
-            return "http://www.projectdivar.com/eventdata/t20?chart=true&en=true"
-        else:
-            return "http://www.projectdivar.com/eventdata/t20?chart=true"
+            url += "&en=true"
+        return url
 
     @commands.hybrid_command(
         name="leaderboard",

@@ -238,8 +238,8 @@ class Event(commands.Cog):
         return days
 
     @commands.hybrid_command(
-        name="daily_leaderboard",
-        aliases=["daily", "dailylb"],
+        name="daily",
+        aliases=["daily_leaderboard", "dailylb"],
         description="Displays the daily leaderboard for the current event",
         help="!daily",
     )

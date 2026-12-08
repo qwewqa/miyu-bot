@@ -74,6 +74,13 @@ async def run_paged_message(
     )
 
 
+def _active_page_kwargs(view) -> dict:
+    # PageChangeButton is also used by views that only have active_embed.
+    if hasattr(view, "active_page_kwargs"):
+        return view.active_page_kwargs
+    return {"embed": view.active_embed}
+
+
 class PageChangeButton(discord.ui.Button["PagedMessageView"]):
     def __init__(
         self,
@@ -90,7 +97,7 @@ class PageChangeButton(discord.ui.Button["PagedMessageView"]):
         assert self.view is not None
         self.view.page_index += self.change_step
         await interaction.response.edit_message(
-            embed=self.view.active_embed, view=self.view
+            **_active_page_kwargs(self.view), view=self.view
         )
         if self.log_name is not None:
             await log_usage(self.log_name)
@@ -125,27 +132,34 @@ class PageSelect(discord.ui.Select["PagedMessageView"]):
         assert self.view is not None
         self.view.page_index = int(self.values[0])
         await interaction.response.edit_message(
-            embed=self.view.active_embed, view=self.view
+            **_active_page_kwargs(self.view), view=self.view
         )
         if self.log_name is not None:
             await log_usage(self.log_name)
 
 
 class PagedMessageView(UserRestrictedView):
+    """Pages through embeds, or through plain message contents if `contents` is given."""
+
     def __init__(
         self,
-        embeds: List[discord.Embed],
+        embeds: Optional[List[discord.Embed]] = None,
         *,
+        contents: Optional[List[str]] = None,
         page_titles: Optional[List[str]] = None,
         start_index: int = 0,
         **kwargs,
     ):
         super(PagedMessageView, self).__init__(**kwargs)
+        if (embeds is None) == (contents is None):
+            raise ValueError("Exactly one of embeds or contents must be given.")
         self.embeds = embeds
+        self.contents = contents
         self.page_titles = page_titles
-        self.max_page_index = len(embeds) - 1
+        page_count = len(embeds) if embeds is not None else len(contents)
+        self.max_page_index = page_count - 1
         self.max_select_page_index = self.max_page_index // 25
-        self.active_embed = embeds[start_index]
+        self.active_embed = embeds[start_index] if embeds is not None else None
         self._page_index = start_index
         self._select_page_index = start_index // 25
 
@@ -171,7 +185,7 @@ class PagedMessageView(UserRestrictedView):
             options=self.get_select_options(),
             row=1,
         )
-        if len(embeds) > 1:
+        if page_count > 1:
             self.add_item(self.page_select)
         self.prev_page_select = PageSelectPageChangeButton(
             -1, emoji="<:prev:860683672382603294>", row=2
@@ -194,11 +208,19 @@ class PagedMessageView(UserRestrictedView):
     @page_index.setter
     def page_index(self, value):
         self._page_index = max(0, min(value, self.max_page_index))
-        self.active_embed = self.embeds[self._page_index]
+        if self.embeds is not None:
+            self.active_embed = self.embeds[self._page_index]
         self.first_button.disabled = self._page_index == 0
         self.prev_button.disabled = self._page_index == 0
         self.next_button.disabled = self._page_index == self.max_page_index
         self.last_button.disabled = self._page_index == self.max_page_index
+
+    @property
+    def active_page_kwargs(self):
+        """Message edit/send kwargs that show the current page."""
+        if self.contents is not None:
+            return {"content": self.contents[self._page_index]}
+        return {"embed": self.active_embed}
 
     @property
     def select_page_index(self):

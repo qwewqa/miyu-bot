@@ -20,6 +20,7 @@ from miyu_bot.bot.servers import Server
 from miyu_bot.commands.common.argument_parsing import parse_arguments
 from miyu_bot.commands.common.asset_paths import get_asset_filename
 from miyu_bot.commands.common.deletable_message import run_deletable_message
+from miyu_bot.commands.common.paged_message import PagedMessageView
 from miyu_bot.commands.common.reaction_message import run_tabbed_message
 from miyu_bot.commands.master_filter.localization_manager import LocalizationManager
 
@@ -194,16 +195,109 @@ class Event(commands.Cog):
 
     DEFAULT_LEADERBOARD_API_URL = "https://150-136-80-37.sslip.io"
 
-    def leaderboard_url(self, ctx: Union[PrefContext, Server]):
+    def leaderboard_api_url(self, path: str, ctx: Union[PrefContext, Server]):
         base_url = (
             getattr(self.bot, "config", None) or {}
         ).get("leaderboard_api_url", self.DEFAULT_LEADERBOARD_API_URL)
-        url = f"{base_url.rstrip('/')}/eventdata/t20?chart=true"
+        url = f"{base_url.rstrip('/')}{path}"
         if (
             isinstance(ctx, PrefContext) and ctx.preferences.server == Server.EN
         ) or ctx == Server.EN:
-            url += "&en=true"
+            url += ("&" if "?" in url else "?") + "en=true"
         return url
+
+    def leaderboard_url(self, ctx: Union[PrefContext, Server]):
+        return self.leaderboard_api_url("/eventdata/t20?chart=true", ctx)
+
+    def daily_leaderboard_url(self, ctx: Union[PrefContext, Server]):
+        return self.leaderboard_api_url("/event/leaderboard", ctx)
+
+    async def get_daily_leaderboard_data(self, ctx: Union[PrefContext, Server]):
+        """Returns {day: [LBStatistic, ...]} for the current event, sorted by rank.
+
+        The leaderboard type id differs per event, so daily leaderboards are
+        identified by a non-zero leaderboardid (the day). Sub-leaderboards that
+        aren't daily always use leaderboardid 0.
+        """
+        async with self.bot.session.get(self.daily_leaderboard_url(ctx)) as resp:
+            resp.raise_for_status()
+            rows = await resp.json(encoding="utf-8")
+        days = {}
+        for row in rows:
+            if int(row["leaderboardid"]) == 0:
+                continue
+            try:
+                points = int(row["points"])
+            except (TypeError, ValueError):
+                points = 0
+            days.setdefault(int(row["leaderboardid"]), []).append(
+                self.LBStatistic(int(row["rank"]), points, row["name"] or "")
+            )
+        for stats in days.values():
+            stats.sort(key=lambda s: s.rank)
+        return days
+
+    @commands.hybrid_command(
+        name="daily_leaderboard",
+        aliases=["daily", "dailylb"],
+        description="Displays the daily leaderboard for the current event",
+        help="!daily",
+    )
+    async def daily_leaderboard(self, ctx: PrefContext, *, arg: str = ""):
+        args = parse_arguments(arg)
+        await args.update_preferences(ctx)
+        day_arg = args.text().strip()
+        args.require_all_arguments_used()
+
+        event = self.bot.master_filters.events.get_latest_event(ctx)
+        days = await self.get_daily_leaderboard_data(ctx)
+        if not days:
+            await ctx.send("No daily leaderboard data available for the current event.")
+            return
+
+        # Newest day first, so each next page goes back one day.
+        day_order = sorted(days, reverse=True)
+        available = ", ".join(str(d) for d in sorted(days))
+        start_index = 0
+        if day_arg:
+            day_text = day_arg.lower()
+            if day_text.startswith("day"):
+                day_text = day_text[3:].strip()
+            if not day_text.isnumeric():
+                await ctx.send(f"Invalid day: {day_arg}. Available days: {available}.")
+                return
+            if int(day_text) not in days:
+                await ctx.send(
+                    f"No data for day {int(day_text)}. Available days: {available}."
+                )
+                return
+            start_index = day_order.index(int(day_text))
+
+        pages = [
+            self.get_daily_leaderboard_text(event, day, days[day]) for day in day_order
+        ]
+        await ctx.send(
+            content=pages[start_index],
+            view=PagedMessageView(
+                contents=pages,
+                page_titles=[f"Day {day}" for day in day_order],
+                start_index=start_index,
+                allowed_users={ctx.bot.owner_id, ctx.author.id, *ctx.bot.owner_ids},
+                timeout=600,
+            ),
+        )
+
+    @staticmethod
+    def get_daily_leaderboard_text(event: EventMaster, day: int, data):
+        header = (
+            f"{event.name}\nDaily Leaderboard: Day {day}\n\n"
+            f"Rank     Points        Name\n"
+        )
+        body = "\n".join(
+            f"{d.rank:<7,}  {d.points:>10,}    {d.name.replace('`', ' ')}"
+            for d in data
+        )
+        return f"```{header}{body}```"
 
     @commands.hybrid_command(
         name="leaderboard",

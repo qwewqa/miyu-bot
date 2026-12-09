@@ -41,7 +41,23 @@ class MiyuBot(commands.Bot):
         self.setup_tasks = []
         self.gen_doc = gen_doc
         self.asset_path = Path(asset_path)
-        self.assets = {
+        self.assets = self._load_assets()
+        self.fluent_loader = FluentResourceLoader("l10n/{locale}")
+        self.aliases = CommonAliases(self.assets)
+        self.master_filters = MasterFilterManager(self)
+        self.session = aiohttp.ClientSession()
+        self.extension_names = set()
+        self.thread_pool = ThreadPoolExecutor()
+        self.scripts_path = None
+        self.chart_scorer = self._make_chart_scorer(self.assets)
+        self.help_command = MiyuHelp()
+
+    async def setup_hook(self) -> None:
+        for task in self.setup_tasks:
+            await task
+
+    def _load_assets(self) -> Dict[Server, AssetManager]:
+        return {
             Server.JP: AssetManager(
                 self.asset_path / "jp",
                 timezone=pytz.timezone("Asia/Tokyo"),
@@ -53,48 +69,39 @@ class MiyuBot(commands.Bot):
                 drop_extra_fields=True,
             ),
         }
-        self.fluent_loader = FluentResourceLoader("l10n/{locale}")
-        self.aliases = CommonAliases(self.assets)
-        self.master_filters = MasterFilterManager(self)
-        self.session = aiohttp.ClientSession()
-        self.extension_names = set()
-        self.thread_pool = ThreadPoolExecutor()
-        self.scripts_path = None
-        self.chart_scorer = ChartScorer(
+
+    @staticmethod
+    def _make_chart_scorer(assets: Dict[Server, AssetManager]) -> ChartScorer:
+        return ChartScorer(
             {
-                **self.assets[Server.EN].chart_master,
-                **self.assets[Server.JP].chart_master,
+                **assets[Server.EN].chart_master,
+                **assets[Server.JP].chart_master,
             }
         )
-        self.help_command = MiyuHelp()
-
-    async def setup_hook(self) -> None:
-        for task in self.setup_tasks:
-            await task
 
     def try_reload_assets(self):
         try:
-            assets = {
-                Server.JP: AssetManager(
-                    self.asset_path / "assets_jp",
-                    timezone=pytz.timezone("Asia/Tokyo"),
-                    drop_extra_fields=True,
-                ),
-                Server.EN: AssetManager(
-                    self.asset_path / "assets_en",
-                    timezone=pytz.timezone("UTC"),
-                    drop_extra_fields=True,
-                ),
-            }
+            assets = self._load_assets()
             aliases = CommonAliases(assets)
-            master_filters = MasterFilterManager(self)
-        except:
+        except Exception:
             return False
-        for a in self.assets.values():
-            a.db.close()
+        # Master filters read self.assets while being constructed,
+        # so the new assets must be in place before building them.
+        old_assets = self.assets
         self.assets = assets
+        try:
+            master_filters = MasterFilterManager(self)
+            chart_scorer = self._make_chart_scorer(assets)
+        except Exception:
+            self.assets = old_assets
+            for a in assets.values():
+                a.db.close()
+            return False
+        for a in old_assets.values():
+            a.db.close()
         self.master_filters = master_filters
         self.aliases = aliases
+        self.chart_scorer = chart_scorer
         clear_asset_filename_cache()
         return True
 

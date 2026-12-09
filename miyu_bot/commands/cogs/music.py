@@ -20,6 +20,7 @@ from discord.ext import commands
 from miyu_bot.bot.bot import MiyuBot, PrefContext
 from miyu_bot.bot.servers import Server, SERVER_NAMES
 from miyu_bot.commands.common.argument_parsing import ArgumentError
+from miyu_bot.commands.common.skill_parsing import parse_skills
 from miyu_bot.commands.master_filter.filter_list_view import FilterListView
 from miyu_bot.commands.master_filter.filter_result import FilterResults
 from miyu_bot.commands.master_filter.localization_manager import LocalizationManager
@@ -140,48 +141,7 @@ class Music(commands.Cog):
                 raise ArgumentError("Invalid max level")
             max_level_value = int(match.group(1)) + (0.5 if match.group(2) else 0)
 
-        # Skill formats:
-        # score_up := [0-9]+
-        # skill_time := 'x' float  // if not specified, default to 6.75 for 80% score up, and 9 otherwise
-        # skill := score_up skill_time?
-        # skills := skill (',' skill)*
-        #
-        # Example: 80,60
-        # Example: 80x6.75,60x9,50x9,40x9
-
-        skill_values: List[Tuple[int, float]] = []
-        for skill in re.split(r"\s+|\s*,\s*", skills):
-            skill = skill.strip()
-            if not skill:
-                raise ArgumentError("Invalid skill format")
-            if skill[-1] == "x":
-                score_up = int(skill[:-1])
-                duration = 6.75 if score_up == 80 else 9
-            elif "x" in skill:
-                score_up, duration = skill.split("x")
-                score_up = int(score_up)
-                duration = float(duration)
-            else:
-                score_up = int(skill)
-                duration = 6.75 if score_up == 80 else 9
-            if not (0 <= score_up <= 200):
-                raise ArgumentError("Invalid skill format")
-            if not (0 <= duration <= 20):
-                raise ArgumentError("Invalid skill format")
-            skill_values.append((score_up, duration))
-
-        # Apply skill duration up
-        skill_values = [
-            (score_up, duration * (1 + skill_duration_up / 100))
-            for score_up, duration in skill_values
-        ]
-
-        if not skill_values or len(skill_values) > 4:
-            raise ArgumentError("Invalid skill format")
-
-        if len(skill_values) < 4:
-            # Pad using last skill/m
-            skill_values += [skill_values[-1]] * (4 - len(skill_values))
+        skill_values = parse_skills(skills, skill_duration_up)
 
         leader_skill = skill_values[0]
 
@@ -366,48 +326,7 @@ class Music(commands.Cog):
                 self.bot.assets[Server.JP], score_up_rate=score, max_seconds=duration
             )
 
-        # Skill formats:
-        # score_up := [0-9]+
-        # skill_time := 'x' float  // if not specified, default to 6.75 for 80% score up, and 9 otherwise
-        # skill := score_up skill_time?
-        # skills := skill (',' skill)*
-        #
-        # Example: 80,60
-        # Example: 80x6.75,60x9,50x9,40x9
-
-        skill_values: List[Tuple[int, float]] = []
-        for skill in re.split(r"\s+|\s*,\s*", skills):
-            skill = skill.strip()
-            if not skill:
-                raise ArgumentError("Invalid skill format")
-            if skill[-1] == "x":
-                score_up = int(skill[:-1])
-                duration = 6.75 if score_up == 80 else 9
-            elif "x" in skill:
-                score_up, duration = skill.split("x")
-                score_up = int(score_up)
-                duration = float(duration)
-            else:
-                score_up = int(skill)
-                duration = 6.75 if score_up == 80 else 9
-            if not (0 <= score_up <= 200):
-                raise ArgumentError("Invalid skill format")
-            if not (0 <= duration <= 20):
-                raise ArgumentError("Invalid skill format")
-            skill_values.append((score_up, duration))
-
-        # Apply skill duration up
-        skill_values = [
-            (score_up, duration * (1 + skill_duration_up / 100))
-            for score_up, duration in skill_values
-        ]
-
-        if not skill_values or len(skill_values) > 4:
-            raise ArgumentError("Invalid skill format")
-
-        if len(skill_values) < 4:
-            # Pad using last skill/m
-            skill_values += [skill_values[-1]] * (4 - len(skill_values))
+        skill_values = parse_skills(skills, skill_duration_up)
 
         leader_skill = skill_values[0]
 

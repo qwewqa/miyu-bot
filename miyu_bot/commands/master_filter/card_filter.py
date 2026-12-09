@@ -640,7 +640,7 @@ class CardFilter(MasterFilter[CardMaster]):
     )
     def sympathyplus(self, value: CardMaster):
         passive_skill = value.passive_skill
-        if passive_skill.type == PassiveSkillType.SympathyPlus:
+        if passive_skill.type == PassiveSkillType.SupportableSympathyPlus:
             return passive_skill.max_value * 100
         return 0
 

@@ -83,16 +83,18 @@ class Music(commands.Cog):
     async def meta(
         self,
         ctx: PrefContext,
+        difficulty: app_commands.Choice[int] = None,
+        power: app_commands.Range[int, 0, 999999] = 0,
         skills: str = "60",
         groovy_score_up: app_commands.Range[float, 0, 100] = 0,
         skill_duration_up: app_commands.Range[float, 0, 100] = 0,
-        passive_score_up: app_commands.Range[float, 0, 100] = 0,
+        passive_score_up: app_commands.Range[float, -100, 100] = 0,
         general_score_up: app_commands.Range[float, 0, 100] = 0,
-        power: app_commands.Range[int, 0, 999999] = 0,
+        combo_boost: app_commands.Range[float, 0, 100] = 0,
+        long_combo_boost: app_commands.Range[float, 0, 100] = 0,
         solo: bool = False,
         auto: bool = False,
         max_level: Optional[str] = None,
-        difficulty: app_commands.Choice[int] = None,
         sort: Optional[str] = None,
         server: Optional[str] = None,
     ):
@@ -100,6 +102,10 @@ class Music(commands.Cog):
 
         Parameters
         ----------
+        difficulty: app_commands.Choice[int]
+            The difficulty to use. If not set, will include all difficulties.
+        power: int
+            Team power
         skills: str
             A list of skills. E.g. 80,60,50,40 or 60 or 80x6.75,60x9,50x9,40x9
         groovy_score_up: float
@@ -107,23 +113,23 @@ class Music(commands.Cog):
         skill_duration_up: float
             Skill duration up percentage
         passive_score_up: float
-            Passive score up percentage
+            LifeBoost + ScoreUp + TapHealing - LifeProtect percentage (highest of each type)
         general_score_up: float
             Auto/manual score up percentage
-        power: int
-            Team power
+        combo_boost: float
+            ComboBoost combo score up percentage (highest on the team)
+        long_combo_boost: float
+            ComboBoost extra combo score up percentage at 500+ combo (highest on the team)
         solo: bool
             Whether to calculate solo score
         auto: bool
             Whether to calculate auto score
         max_level: str
             The maximum level of songs to include
-        difficulty: app_commands.Choice[int]
-            The difficulty to use. If not set, will include all difficulties.
         sort: str
             Sort by 'score' or 'duration'. Defaults to 'score'
         server: str
-            The server to use. Defaults to the current server. Can be one of: 'jp' or 'en'
+            Can be 'jp' or 'en'. Defaults to current server
         """
         await ctx.defer()
 
@@ -142,6 +148,7 @@ class Music(commands.Cog):
             max_level_value = int(match.group(1)) + (0.5 if match.group(2) else 0)
 
         skill_values = parse_skills(skills, skill_duration_up)
+        extra_passive_text = format_extra_passives(combo_boost, long_combo_boost)
 
         leader_skill = skill_values[0]
 
@@ -198,6 +205,8 @@ class Music(commands.Cog):
                     auto_score_up=general_score_up / 100,
                     manual_score_up=general_score_up / 100,
                     autoplay=auto,
+                    combo_score_up=combo_boost / 100,
+                    long_combo_score_up=long_combo_boost / 100,
                 )
                 total_score += score * weight
                 total_weight += weight
@@ -243,7 +252,7 @@ class Music(commands.Cog):
             )
             power_text = f"Power: {power:,}\n" if not relative_display else ""
             max_level_text = f"Max Level: {max_level}\n" if max_level else ""
-            return f"Song Meta\n{power_text}{max_level_text}Skills: {formatted_skills}\nGroovy Score Up: {groovy_score_up}\nPassive Score Up: {passive_score_up}\nGeneral Score Up: {general_score_up}\nSolo: {solo}\nAuto: {auto}"
+            return f"Song Meta\n{power_text}{max_level_text}Skills: {formatted_skills}\nGroovy Score Up: {groovy_score_up}\nPassive Score Up: {passive_score_up}\nGeneral Score Up: {general_score_up}\nSolo: {solo}\nAuto: {auto}{extra_passive_text}"
 
         results = FilterResults(
             master_filter=self.bot.master_filters.charts,
@@ -276,12 +285,14 @@ class Music(commands.Cog):
         ctx: PrefContext,
         song: str,
         difficulty: app_commands.Choice[int] = None,
+        power: app_commands.Range[int, 0, 999999] = 0,
         skills: str = "60",
         groovy_score_up: app_commands.Range[float, 0, 100] = 0,
         skill_duration_up: app_commands.Range[float, 0, 100] = 0,
-        passive_score_up: app_commands.Range[float, 0, 100] = 0,
+        passive_score_up: app_commands.Range[float, -100, 100] = 0,
         general_score_up: app_commands.Range[float, 0, 100] = 0,
-        power: app_commands.Range[int, 0, 999999] = 0,
+        combo_boost: app_commands.Range[float, 0, 100] = 0,
+        long_combo_boost: app_commands.Range[float, 0, 100] = 0,
         solo: bool = False,
         auto: bool = False,
         server: Optional[str] = None,
@@ -295,6 +306,8 @@ class Music(commands.Cog):
         difficulty: app_commands.Choice[int]
             The difficulty to use. Defaults to Expert.
             Ignored for mixes.
+        power: int
+            Team power
         skills: str
             A list of skills. E.g. 80,60,50,40 or 60 or 80x6.75,60x9,50x9,40x9
         groovy_score_up: float
@@ -302,17 +315,19 @@ class Music(commands.Cog):
         skill_duration_up: float
             Skill duration up percentage
         passive_score_up: float
-            Passive score up percentage
+            LifeBoost + ScoreUp + TapHealing - LifeProtect percentage (highest of each type)
         general_score_up: float
             Auto/manual score up percentage
-        power: int
-            Team power
+        combo_boost: float
+            ComboBoost combo score up percentage (highest on the team)
+        long_combo_boost: float
+            ComboBoost extra combo score up percentage at 500+ combo (highest on the team)
         solo: bool
             Whether to calculate solo score
         auto: bool
             Whether to calculate auto score
         server: str
-            The server to use. Defaults to the current server. Can be one of: 'jp' or 'en'
+            Can be 'jp' or 'en'. Defaults to current server
         """
         await ctx.defer()
 
@@ -327,6 +342,7 @@ class Music(commands.Cog):
             )
 
         skill_values = parse_skills(skills, skill_duration_up)
+        extra_passive_text = format_extra_passives(combo_boost, long_combo_boost)
 
         leader_skill = skill_values[0]
 
@@ -377,6 +393,8 @@ class Music(commands.Cog):
                 auto_score_up=general_score_up / 100,
                 manual_score_up=general_score_up / 100,
                 autoplay=auto,
+                combo_score_up=combo_boost / 100,
+                long_combo_score_up=long_combo_boost / 100,
             )
             scores.append((score, skill_perm))
 
@@ -399,7 +417,7 @@ class Music(commands.Cog):
                 for i, (score_up, duration) in enumerate(sorted_skill_values)
             )
             power_text = f"power: {power:,}\n" if not relative_display else ""
-            arg_detail = f"{power_text}skills: {formatted_skills}\ngroovy_score_up: {groovy_score_up}\npassive_score_up: {passive_score_up}\ngeneral_score_up: {general_score_up}\nsolo: {solo}\nauto: {auto}\n"
+            arg_detail = f"{power_text}skills: {formatted_skills}\ngroovy_score_up: {groovy_score_up}\npassive_score_up: {passive_score_up}\ngeneral_score_up: {general_score_up}\nsolo: {solo}\nauto: {auto}{extra_passive_text}\n"
 
             if relative_display:
                 ref_score = self.reference_chart_score()
@@ -730,6 +748,18 @@ music_attribute_aliases = {
     "bpm": MusicAttribute.BPM,
     "combo": MusicAttribute.Combo,
 }
+
+
+def format_extra_passives(combo_boost: float, long_combo_boost: float) -> str:
+    """Lines for the passive options that are set, to show in the result text."""
+    return "".join(
+        f"\n{name}: {value}"
+        for name, value in [
+            ("combo_boost", combo_boost),
+            ("long_combo_boost", long_combo_boost),
+        ]
+        if value
+    )
 
 
 @dataclass

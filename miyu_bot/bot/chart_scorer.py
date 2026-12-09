@@ -25,6 +25,8 @@ class ChartScorer:
         autoplay: bool = False,
         accuracy: float = 1.0,
         enable_combo_bonus: bool = True,
+        combo_score_up: float = 0.0,
+        long_combo_score_up: float = 0.0,
     ) -> float:
         if isinstance(chart, Chart):
             scoring_data = get_chart_scoring_data(
@@ -49,6 +51,8 @@ class ChartScorer:
             autoplay=autoplay,
             accuracy=accuracy,
             combo_bonus_multiplier=enable_combo_bonus,
+            combo_score_up=combo_score_up,
+            long_combo_score_up=long_combo_score_up,
         )
 
     @functools.lru_cache(maxsize=None)

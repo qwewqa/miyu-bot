@@ -23,6 +23,7 @@ tools = ["d4dj-utils[tools]"]
 d4dj-utils = { path = "../d4dj-utils", editable = true }
 
 [dependency-groups]
+render = ["d4dj-utils[render]"]
 dev = [
     "pytest>=9,<10",
     "pytest-asyncio>=1.3,<2",

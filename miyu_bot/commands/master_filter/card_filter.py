@@ -1,7 +1,11 @@
+import os
 import re
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 from typing import List
 
+import aiohttp
 import discord
 from PIL import ImageColor
 from d4dj_utils.master.card_master import CardMaster
@@ -10,6 +14,7 @@ from d4dj_utils.master.skill_master import SkillMaster
 
 from miyu_bot.bot.bot import PrefContext
 from miyu_bot.commands.common.asset_paths import get_asset_filename
+from miyu_bot.commands.common.card_art import MAX_BYTES, available_animations, card_key
 from miyu_bot.commands.common.emoji import (
     attribute_emoji_ids_by_attribute_id,
     unit_emoji_ids_by_unit_id,
@@ -26,6 +31,11 @@ from miyu_bot.commands.master_filter.master_filter import (
 
 
 class CardFilter(MasterFilter[CardMaster]):
+    def __init__(self, bot, master_name, name):
+        super().__init__(bot, master_name, name)
+        self.animations = {} if bot.gen_doc else available_animations()
+        self.uploading_messages: set[int] = set()
+
     def get_name(self, value: CardMaster) -> str:
         return f"{value.name} {value.character.first_name_english} {value.rarity_id}"
 
@@ -215,6 +225,16 @@ class CardFilter(MasterFilter[CardMaster]):
     )
     def limited(self, value: CardMaster):
         return not value.permanent
+
+    @data_attribute("animated", is_flag=True)
+    def animated(self, card: CardMaster):
+        return self.animation_path(card) is not None
+
+    def animation_path(self, card: CardMaster) -> Path | None:
+        # The region shortcut can change the card without changing preferences.
+        if card.rarity.has_premium_illustration:
+            return self.animations.get(card_key(card.assets.path.name, card.id))
+        return None
 
     rarity_aliases = {
         r"7*": 7,
@@ -793,6 +813,60 @@ class CardFilter(MasterFilter[CardMaster]):
             self.get_highest_parameter(card) + 1
             ]
         return f"`{unit_emoji}`+`{attribute_emoji}`+`{parameter_emoji}` {card.rarity.rarity_name} {card.name} {card.character.first_name_english}"
+
+    @get_card_embed.shortcut_button(name="card-animation", emoji="▶️")
+    async def animation_shortcut(
+        self, ctx, card: CardMaster, _server, interaction: discord.Interaction
+    ):
+        message_id = interaction.message.id
+        if message_id in self.uploading_messages:
+            await interaction.response.defer()
+            return
+
+        unavailable = self.l10n[ctx].format_value("animation-unavailable")
+        respond = interaction.response.send_message
+
+        path = self.animation_path(card)
+        if not path or not interaction.app_permissions.attach_files:
+            return await respond(unavailable, ephemeral=True)
+        region = card.assets.path.name
+        filename = f"card_{region}_{card.id:09d}.mp4"
+        try:
+            video = discord.File(path, filename=filename)
+        except OSError:
+            return await respond(unavailable, ephemeral=True)
+        with closing(video):
+            size = os.fstat(video.fp.fileno()).st_size
+            if not 0 < size <= min(interaction.filesize_limit, MAX_BYTES):
+                return await respond(unavailable, ephemeral=True)
+            self.uploading_messages.add(message_id)
+            try:
+                await interaction.response.defer(thinking=True)
+                caption = f"[{region.upper()}] {self.format_card_name(card)}"
+                await self._upload_animation(interaction, video, caption, unavailable)
+            finally:
+                self.uploading_messages.discard(message_id)
+
+    @staticmethod
+    async def _upload_animation(interaction, video, caption, unavailable):
+        try:
+            await interaction.edit_original_response(
+                content=caption,
+                attachments=[video],
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except (discord.HTTPException, aiohttp.ClientError, OSError) as error:
+            # Resolve the deferred response even if the attachment was rejected.
+            await interaction.edit_original_response(content=unavailable, attachments=[])
+            if isinstance(error, discord.HTTPException) and (
+                error.status in (403, 413) or error.code == 40005
+            ):
+                return
+            raise
+
+    @animation_shortcut.check
+    def check_animation_shortcut(self, card: CardMaster, _ctx):
+        return self.animated(card)
 
     @get_card_embed.shortcut_button(name="Banner")
     async def gacha_shortcut(

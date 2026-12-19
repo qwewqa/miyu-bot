@@ -14,7 +14,7 @@ Card related commands.
     untrained, trained
 
 !!! question "Description"
-    Card details.
+    Card details. Select **Animated art** to play the premium illustration in a separate message. The button is available when the selected region has a video for that card.
 
 ### cards
 
@@ -275,6 +275,21 @@ Card related commands.
     `date=2020/12/31`  
     `date!=2020/12/31`  
     `date>2020/12/31`
+
+### animated
+
+!!! info "Type"
+    [Flag](/commands/general-usage/#flag)
+
+!!! question "Description"
+    Cards with a playable animation in the selected region.
+
+!!! note "Tags"
+    animated
+
+??? example "Examples"
+    `$animated`
+    `$!animated`
 
 ### rarity
 

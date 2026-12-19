@@ -34,6 +34,48 @@ uv run --locked python check_bot.py
 
 For the full integration check, add `--commands --reload-assets --all-charts`. This exercises simulated mentions with the real command parser, verifies both prefix and application command bindings after a reload, and compares cached scores with direct reads of every regional chart. JP and EN charts can share an ID while having different note or timing data.
 
+### Animated card art
+
+The card view keeps its still image. **Animated art** posts a silent MP4 in a separate message. Use `cards $animated` to list cards with a playable clip in the selected region. The button is disabled for other cards. The bot needs permission to attach files and checks the interaction's upload limit.
+
+Rendering runs offline. The bot reads `card-art/index.json` when loading assets and opens a finished clip on demand. Card commands work without installing the renderer or FFmpeg.
+
+#### Generating clips
+
+To generate clips, use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. If the bot uses a sparse checkout, `--bundle-root /path/to/data` can point to another parent of `jp/` and `en/`. Masters always come from `assets/`.
+
+```sh
+uv run --locked --group render python render_card_art.py --region jp 040110001
+uv run --locked --group render python render_card_art.py --all --jobs 2
+uv run --locked python check_bot.py --commands --reload-assets
+```
+
+For a sparse Git checkout, you can export a single card from the current index without changing the checkout patterns. Use a clean index that matches the masters. A partial clone may download the selected files.
+
+```sh
+bundles=$(mktemp -d)
+git -C assets checkout-index --ignore-skip-worktree-bits --prefix="$bundles/" -- \
+  jp/AssetBundles/Android/ondemand_premium_card_040110001 \
+  jp/AssetBundles/Android/premium_card_shared
+uv run --locked --group render python render_card_art.py --bundle-root "$bundles" --region jp 040110001
+```
+
+Start with one worker on a small machine. Each worker runs one graphics context and one encoder with four threads. Allow about 2 GiB per worker for Mesa software rendering. In a two-core Linux container, four clips took 4 min 54 s and peaked at 1.21 GiB. With a 1 GiB limit, the same clips took 7 min 35 s.
+
+Keep the input revision fixed during a run and use one producer per output directory. Missing optional effects produce warnings. If a worker crashes, the producer retries the remaining jobs in its batch individually. Failed cards leave their previous video intact and the batch exits with an error. Run the same command again to reuse completed videos.
+
+#### Video quality and storage
+
+The encoder keeps the game's 1528 × 1016 frame at 30 fps. It uses H.264 Level 4.0, BT.709 color, 4:2:0 chroma, CRF 24 and a bitrate limit based on duration. The hard file limit is 8 MiB. An eight-second clip of `040110001` took 4 MiB, compared with 15 MiB for a half-resolution GIF at 15 fps. With FFmpeg and ffprobe installed, run `MIYU_TEST_FFMPEG=1 uv run --locked pytest -q tests/test_card_art.py` to check the encoded format.
+
+For disk planning, a batch of 2,380 JP and EN card entries produced 1,297 distinct videos totaling 5.15 GiB. The median was 3.92 MiB and the largest was 7.29 MiB. A full rebuild with new settings needs room for both generations until the old files are pruned.
+
+#### Updating the cache
+
+Clips are shared only when their source bundle, dependencies and render settings match. After updating the data, rerun `--all` or pass the changed card IDs. Use `--force` to replace damaged clips. Bump `ENCODER_VERSION` when changing the encoding recipe.
+
+If the bot runs elsewhere, copy the MP4s first and publish the index last. Reload the bot's assets or restart it. Once no process needs the old clips, `uv run --locked python render_card_art.py --prune` removes unreferenced cache files. Keep the generated `card-art/` directory out of Git.
+
 ### Development database and credentials
 
 Use Docker Compose for a persistent PostgreSQL 17 database on `127.0.0.1:55432`. The following creates local files only when absent. Keep both files private.

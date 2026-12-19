@@ -1,7 +1,7 @@
 name = Card
 description = Card related commands.
 
-command-card-description = Card details.
+command-card-description = Card details. Select **Animated art** to play the premium illustration in a separate message. The button is available when the selected region has a video for that card.
 command-cards-description = Card list.
 
 name-desc = Card name.
@@ -14,6 +14,7 @@ heart-desc = Heart stat at max level.
 technique-desc = Technique stat at max level.
 physical-desc = Physical stat at max level.
 date-desc = Release date.
+animated-desc = Cards with a playable animation in the selected region.
 rarity-desc = Star rarity.
 skill-desc = Card skill.
 event-desc = Related event.

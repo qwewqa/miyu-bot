@@ -14,6 +14,7 @@ from main import COGS, create_bot, load_cogs
 from miyu_bot.bot.bot import PrefContext
 from miyu_bot.bot.models import Channel
 from miyu_bot.bot.servers import Server
+from miyu_bot.commands.common.card_art import MAX_BYTES
 
 
 def block_network(event, args):
@@ -68,6 +69,7 @@ async def check_commands(bot):
 
     await invoke("info")
     await invoke("help")
+    cards = bot.master_filters.cards
     for server in (Server.JP, Server.EN):
         assets = bot.assets[server]
         card = next(
@@ -86,6 +88,47 @@ async def check_commands(bot):
                 response.kwargs.get("embed") and response.kwargs.get("view"),
                 f"Missing result for {command}",
             )
+        animated = next(
+            (
+                c
+                for c in assets.card_master.values()
+                if cards.is_released(c) and cards.animated(c)
+            ),
+            None,
+        )
+        if animated:
+            await invoke(f"cards $animated ${server.name.lower()}")
+            _, result = await invoke(f"card {animated.id} ${server.name.lower()}")
+            view = result.kwargs["view"]
+            button = next(
+                b
+                for b in view.shortcut_buttons
+                if b.function is type(cards).animation_shortcut
+            )
+            require(not button.disabled, "Card with an animation has a disabled button")
+            require(
+                button.label and button.label != "card-animation",
+                "Missing localized card animation label",
+            )
+            interaction = SimpleNamespace(
+                message=SimpleNamespace(id=77),
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+                edit_original_response=AsyncMock(),
+                app_permissions=SimpleNamespace(attach_files=True),
+                filesize_limit=MAX_BYTES,
+            )
+            await button.callback(interaction)
+            (video,) = interaction.edit_original_response.await_args.kwargs[
+                "attachments"
+            ]
+            require(
+                Path(video.fp.name) == cards.animation_path(animated)
+                and video.fp.closed,
+                "Wrong animation attachment or open file after send",
+            )
+            print(f"{server.name} animated card shortcut passed")
+        else:
+            print(f"{server.name} animated card check skipped (no clips)")
         print(f"{server.name} message command checks passed")
 
 

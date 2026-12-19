@@ -14,7 +14,7 @@ Card related commands.
     untrained, trained
 
 !!! question "Description"
-    Card details.
+    顯示卡片詳細資訊。如果所選伺服器有這張卡的影片，按下 **動態卡圖** 即可在另一則訊息中播放。
 
 ### cards
 
@@ -275,6 +275,21 @@ Card related commands.
     `date=2020/12/31`  
     `date!=2020/12/31`  
     `date>2020/12/31`
+
+### animated
+
+!!! info "Type"
+    [Flag](/commands/general-usage/#flag)
+
+!!! question "Description"
+    在所選伺服器上可播放動態卡圖的卡片。
+
+!!! note "Tags"
+    animated
+
+??? example "Examples"
+    `$animated`
+    `$!animated`
 
 ### rarity
 

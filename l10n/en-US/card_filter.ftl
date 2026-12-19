@@ -94,3 +94,5 @@ supportable-sympathy-plus-desc =
 card-id = Card Id: { $card-id }
 
 card-search = Card Search
+card-animation = Animated art
+animation-unavailable = I can’t attach the animation here. You can view the illustration on the card.

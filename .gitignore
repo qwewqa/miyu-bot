@@ -249,6 +249,7 @@ dmypy.json
 config.json
 /assets
 /.asset-index.json*
+/card-art/
 assets_en/
 export/
 scripts.yaml

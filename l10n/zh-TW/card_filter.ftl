@@ -32,3 +32,5 @@ skill-desc =
 card-id = 卡片ID: { $card-id }
 
 card-search = 卡片搜尋
+card-animation = 動態卡圖
+animation-unavailable = 無法在這裡附加動畫。請在卡片資訊中查看靜態卡圖。

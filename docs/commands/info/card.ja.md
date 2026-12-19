@@ -14,7 +14,7 @@ Card related commands.
     untrained, trained
 
 !!! question "Description"
-    Card details.
+    カードの詳細を表示します。選択中のサーバーに動画がある場合は、**動くイラスト**を押すと別のメッセージで再生できます。
 
 ### cards
 
@@ -275,6 +275,21 @@ Card related commands.
     `date=2020/12/31`  
     `date!=2020/12/31`  
     `date>2020/12/31`
+
+### animated
+
+!!! info "Type"
+    [Flag](/commands/general-usage/#flag)
+
+!!! question "Description"
+    選択中のサーバーで動くイラストを再生できるカード。
+
+!!! note "Tags"
+    animated
+
+??? example "Examples"
+    `$animated`
+    `$!animated`
 
 ### rarity
 

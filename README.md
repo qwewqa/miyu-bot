@@ -36,7 +36,7 @@ For the full integration check, add `--commands --reload-assets --all-charts`. T
 
 ### Animated card art
 
-Use `cards $animated` to list cards with a playable video in the selected region. **Animated art** posts a separate 30-second MP4 and leaves the card view in place. With hosting configured, the same message links to the interactive viewer and, for cards with a birthday frame, a second video showing that frame. If the video exceeds the interaction's upload limit or the bot lacks permission to attach files, it sends a direct video link.
+Use `cards $animated` to list cards with a playable video in the selected region. **Animated** posts a separate 30-second MP4 and leaves the card view in place. With hosting configured, the same message links to the interactive viewer and, for cards with a birthday frame, a second video showing that frame. If the video exceeds the interaction's upload limit or the bot lacks permission to attach files, it sends a direct video link.
 
 The bot reads `card-art/index.json` on asset load. Rendering is offline. The bot can serve finished files without the render dependencies or FFmpeg.
 

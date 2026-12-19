@@ -818,7 +818,7 @@ class CardFilter(MasterFilter[CardMaster]):
             ]
         return f"`{unit_emoji}`+`{attribute_emoji}`+`{parameter_emoji}` {card.rarity.rarity_name} {card.name} {card.character.first_name_english}"
 
-    @get_card_embed.shortcut_button(name="card-animation", emoji="▶️")
+    @get_card_embed.shortcut_button(name="card-animation")
     async def animation_shortcut(
         self, ctx, card: CardMaster, _server, interaction: discord.Interaction
     ):

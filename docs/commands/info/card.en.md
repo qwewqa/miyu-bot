@@ -14,7 +14,7 @@ Card related commands.
     untrained, trained
 
 !!! question "Description"
-    Shows card details. Select **Animated art** to get a 30-second video in a separate message. When available, **Interactive art** opens the full animation in your browser and **Birthday video** plays the version with a birthday frame.
+    Shows card details. Select **Animated** to get a 30-second video in a separate message. When available, **Interactive art** opens the full animation in your browser and **Birthday video** plays the version with a birthday frame.
 
 ### cards
 

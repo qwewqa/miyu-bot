@@ -107,8 +107,8 @@ async def check_commands(bot):
             )
             require(not button.disabled, "Card with an animation has a disabled button")
             require(
-                button.label and button.label != "card-animation",
-                "Missing localized card animation label",
+                button.label == "Animated" and button.emoji is None,
+                "Unexpected animation shortcut label or icon",
             )
             interaction = SimpleNamespace(
                 message=SimpleNamespace(id=77),

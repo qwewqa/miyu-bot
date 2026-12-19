@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import socket
 import sys
 import traceback
 from pathlib import Path
@@ -103,6 +104,16 @@ async def sync_commands(bot):
             pass
 
 
+def notify_ready():
+    """Let a Type=notify service finish starting after Discord connects."""
+    address = os.environ.pop("NOTIFY_SOCKET", None)
+    if address:
+        if address.startswith("@"):
+            address = "\0" + address[1:]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"READY=1", address)
+
+
 def create_bot(config):
     bot = MiyuBot(
         "assets",
@@ -119,6 +130,7 @@ def create_bot(config):
     @bot.event
     async def on_ready():
         logging.getLogger(__name__).info(f"Current server count: {len(bot.guilds)}")
+        notify_ready()
 
     @bot.listen()
     async def on_command_error(context: commands.Context, exception):

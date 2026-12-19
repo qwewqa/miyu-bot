@@ -2,6 +2,8 @@
 
 A Discord utility bot for D4DJ Groovy Mix. See the [command guide](https://miyu-docs.qwewqa.xyz/) or [invite the public bot](https://discord.com/api/oauth2/authorize?client_id=789314370999287808&permissions=388160&scope=bot).
 
+See [Deploying Miyu](DEPLOY.md) for the manual release command, host setup and rollback.
+
 ## Local development
 
 Keep [d4dj-utils](https://github.com/qwewqa/d4dj-utils) beside this checkout. The bot installs the library in editable mode through `uv.lock`. Both repositories have their own `.venv`. Use [uv](https://docs.astral.sh/uv/) for the pinned Python 3.14 runtime and dependencies.

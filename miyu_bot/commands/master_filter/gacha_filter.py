@@ -1,4 +1,3 @@
-import functools
 import itertools
 import re
 from datetime import datetime
@@ -28,6 +27,11 @@ from miyu_bot.commands.master_filter.master_filter import (
 
 
 class GachaFilter(MasterFilter[GachaMaster]):
+    def __init__(self, bot, master_name, name):
+        super().__init__(bot, master_name, name)
+        # Discard these references along with the filter on asset refresh.
+        self._rateup_cards = {}
+
     def get_name(self, value: GachaMaster) -> str:
         return f"{value.name} {value.id}"
 
@@ -59,7 +63,7 @@ class GachaFilter(MasterFilter[GachaMaster]):
     def date_compare_converter(self, ctx: PrefContext, s):
         match = re.fullmatch(r"(\d+)/(\d+)/(\d+)", s)
         if not match:
-            raise
+            raise ValueError("Expected a date in YYYY/MM/DD format.")
         y, m, d = (int(n) for n in match.groups())
         if y < 100:
             y += ctx.localize(datetime.now()).year // 100 * 100
@@ -359,22 +363,24 @@ class GachaFilter(MasterFilter[GachaMaster]):
             return "Unknown"
         unit_emoji = unit_emoji_ids_by_unit_id[card.character.unit_id]
         attribute_emoji = attribute_emoji_ids_by_attribute_id[card.attribute_id]
-        return f"`{unit_emoji}`+`{attribute_emoji}` {card.rarity_id}★ {card.name} {card.character.first_name_english}"
+        return f"`{unit_emoji}`+`{attribute_emoji}` {card.rarity.rarity_name} {card.name} {card.character.first_name_english}"
 
     def format_card_name_short(self, card):
         if not card:
             return "Unknown"
-        return f"{card.rarity_id}★ {card.name} {card.character.first_name_english}"
+        return f"{card.rarity.rarity_name} {card.name} {card.character.first_name_english}"
 
     def format_card_name_with_emoji(self, card):
         if not card:
             return "Unknown"
         unit_emoji = unit_emoji_ids_by_unit_id[card.character.unit_id]
         attribute_emoji = attribute_emoji_ids_by_attribute_id[card.attribute_id]
-        return f"{unit_emoji} {attribute_emoji} {card.rarity_id}★ {card.name} {card.character.first_name_english}"
+        return f"{unit_emoji} {attribute_emoji} {card.rarity.rarity_name} {card.name} {card.character.first_name_english}"
 
-    @functools.lru_cache(maxsize=None)
     def get_gacha_rateup_card_set(self, gacha: GachaMaster) -> Dict[CardMaster, None]:
+        key = (gacha.assets, gacha.id)
+        if key in self._rateup_cards:
+            return self._rateup_cards[key]
         results = set()
 
         def add_table(
@@ -395,13 +401,14 @@ class GachaFilter(MasterFilter[GachaMaster]):
             add_table(gacha.sub_bonus.table_rate, gacha.sub_bonus.tables)
 
         # Use dict as an ordered set
-        return {
+        self._rateup_cards[key] = {
             v: None
             for v in sorted(
                 [result for result in results if result],
                 key=lambda c: (-c.rarity_id, c.id),
             )
         }
+        return self._rateup_cards[key]
 
     def get_gacha_rateup_cards(self, gacha: GachaMaster) -> List[CardMaster]:
         return list(self.get_gacha_rateup_card_set(gacha))

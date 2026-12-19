@@ -14,7 +14,6 @@ from miyu_bot.commands.common.argument_parsing import (
 
 if TYPE_CHECKING:
     from miyu_bot.commands.master_filter.master_filter import (
-        DataAttributeInfo,
         MasterFilter,
         CommandSourceInfo,
     )

@@ -98,8 +98,8 @@ If the text argument is `~n` where n is a number, it will skip to the nth result
 
 ## Command Groups
 Commands in the Info category are divided into groups.
-For example, the `!song`, `!songs`, and `!chart` commands are all part of the [Music](../music/) group.
-Commands in the same group share a common set of [attributes](#attributes) which determine
+For example, the `!song`, `!songs`, and `!chart` commands are all part of the [Music](info/music.md) group.
+Commands in the same group share a common set of [attributes](#command-group-attributes) which determine
 what arguments are available.
 
 ## Command Group Attributes

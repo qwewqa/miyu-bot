@@ -1,5 +1,4 @@
 import datetime as dt
-import functools
 import re
 from typing import Optional, Union
 
@@ -81,7 +80,7 @@ class EventFilter(MasterFilter[EventMaster]):
     def date_compare_converter(self, ctx: PrefContext, s):
         match = re.fullmatch(r"(\d+)/(\d+)/(\d+)", s)
         if not match:
-            raise
+            raise ValueError("Expected a date in YYYY/MM/DD format.")
         y, m, d = (int(n) for n in match.groups())
         if y < 100:
             y += ctx.localize(dt.datetime.now()).year // 100 * 100
@@ -207,8 +206,6 @@ class EventFilter(MasterFilter[EventMaster]):
     )
     def get_event_embed(self, ctx, event: EventMaster, server):
         l10n = self.l10n[ctx]
-
-        timezone = ctx.preferences.timezone
 
         embed = discord.Embed(title=f"[{server.name}] {event.name}")
 

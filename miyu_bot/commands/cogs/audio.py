@@ -1,10 +1,9 @@
 import asyncio
 import logging
-import random
-import re
+import os
 from asyncio import Task, Queue
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, Optional, Awaitable, Callable, Iterable, Union
 
 import discord
@@ -112,7 +111,7 @@ class Audio(commands.Cog):
 
 @dataclass
 class AudioQueue:
-    queue: Queue = Queue()
+    queue: Queue = field(default_factory=Queue)
     client: Optional[discord.VoiceClient] = None
     playback_task: Optional[Task] = None
     on_empty_task: Optional[Task] = None
@@ -163,10 +162,11 @@ class AudioQueue:
         self.queue.put_nowait(audio)
 
     async def _playback(self):
+        loop = asyncio.get_running_loop()
         playback_finished = asyncio.Event()
 
         def after(_err):
-            playback_finished.set()
+            loop.call_soon_threadsafe(playback_finished.set)
 
         while True:
             next_audio = await self.queue.get()
@@ -179,4 +179,6 @@ class AudioQueue:
 
 
 async def setup(bot):
+    if library := os.getenv("MIYU_OPUS_LIBRARY"):
+        discord.opus.load_opus(library)
     await bot.add_cog(Audio(bot))

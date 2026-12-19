@@ -1,4 +1,4 @@
-from typing import List, Iterable, Set, Optional
+from typing import List, Iterable, Optional
 
 import discord
 from discord import SelectOption, Interaction

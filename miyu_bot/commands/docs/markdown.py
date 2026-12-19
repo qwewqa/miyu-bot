@@ -1,6 +1,6 @@
 import re
 import textwrap
-from typing import Optional, Iterable, Iterator
+from typing import Iterable
 
 
 class MarkdownDocument:

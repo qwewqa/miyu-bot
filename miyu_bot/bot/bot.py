@@ -1,4 +1,5 @@
 import datetime
+import logging
 from concurrent.futures.thread import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,18 +11,26 @@ import pytz
 from d4dj_utils.master.asset_manager import AssetManager
 from discord.ext import commands
 from discord.ext.commands import Context
-from fluent.runtime import FluentResourceLoader
+from fluent.runtime import AbstractResourceLoader, FluentResource
 from pytz import BaseTzInfo
 from pytz.tzinfo import StaticTzInfo, DstTzInfo
-from tortoise import Tortoise
 
 from miyu_bot.bot.chart_scorer import ChartScorer
 from miyu_bot.bot.common_aliases import CommonAliases
 from miyu_bot.bot.servers import Server
-from miyu_bot.bot.tortoise_config import TORTOISE_ORM
 from miyu_bot.commands.cogs.preferences import get_preferences
 from miyu_bot.commands.common.asset_paths import clear_asset_filename_cache
 from miyu_bot.commands.master_filter.master_filter_manager import MasterFilterManager
+
+
+class LocalResourceLoader(AbstractResourceLoader):
+    """Close each translation file immediately, including during fallback."""
+
+    def resources(self, locale, resource_ids):
+        paths = (Path("l10n", locale, name) for name in resource_ids)
+        resources = [FluentResource(p.read_text(encoding="utf-8")) for p in paths if p.is_file()]
+        if resources:
+            yield resources
 
 
 class MiyuBot(commands.Bot):
@@ -38,11 +47,12 @@ class MiyuBot(commands.Bot):
 
     def __init__(self, asset_path, gen_doc: bool = False, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.config = {}
         self.setup_tasks = []
         self.gen_doc = gen_doc
         self.asset_path = Path(asset_path)
         self.assets = self._load_assets()
-        self.fluent_loader = FluentResourceLoader("l10n/{locale}")
+        self.fluent_loader = LocalResourceLoader()
         self.aliases = CommonAliases(self.assets)
         self.master_filters = MasterFilterManager(self)
         self.session = aiohttp.ClientSession()
@@ -53,22 +63,28 @@ class MiyuBot(commands.Bot):
         self.help_command = MiyuHelp()
 
     async def setup_hook(self) -> None:
-        for task in self.setup_tasks:
-            await task
+        # Discord has authenticated, but no scripts, syncs or gateway connection yet.
+        expected = self.config.get("expected_bot_id")
+        if expected and (self.user is None or self.user.id != expected):
+            raise RuntimeError("The configured token belongs to a different Discord bot.")
+        tasks, self.setup_tasks = self.setup_tasks, []
+        for task in tasks:
+            await task()
 
     def _load_assets(self) -> Dict[Server, AssetManager]:
-        return {
-            Server.JP: AssetManager(
-                self.asset_path / "jp",
-                timezone=pytz.timezone("Asia/Tokyo"),
-                drop_extra_fields=True,
-            ),
-            Server.EN: AssetManager(
-                self.asset_path / "en",
-                timezone=pytz.timezone("UTC"),
-                drop_extra_fields=True,
-            ),
-        }
+        assets = {}
+        try:
+            for server, zone in ((Server.JP, "Asia/Tokyo"), (Server.EN, "UTC")):
+                assets[server] = AssetManager(
+                    self.asset_path / server.name.lower(),
+                    timezone=pytz.timezone(zone),
+                    drop_extra_fields=True,
+                )
+        except Exception:
+            for region in assets.values():
+                region.db.close()
+            raise
+        return assets
 
     @staticmethod
     def _make_chart_scorer(assets: Dict[Server, AssetManager]) -> ChartScorer:
@@ -79,40 +95,43 @@ class MiyuBot(commands.Bot):
             }
         )
 
-    def try_reload_assets(self):
+    async def try_reload_assets(self):
+        old_assets, old_aliases = self.assets, self.aliases
+        old_filters, old_scorer = self.master_filters, self.chart_scorer
+        info = self.get_cog("Info")
+        assets = {}
         try:
             assets = self._load_assets()
-            aliases = CommonAliases(assets)
+            # Filter construction reads both attributes on the bot.
+            self.assets = assets
+            self.aliases = CommonAliases(assets)
+            self.master_filters = MasterFilterManager(self)
+            self.chart_scorer = self._make_chart_scorer(assets)
+            if info is not None:
+                # The hybrid command callbacks close over the old filters.
+                await self.add_cog(type(info)(self), override=True)
         except Exception:
+            logging.getLogger(__name__).exception("Asset reload failed")
+            self.assets, self.aliases = old_assets, old_aliases
+            self.master_filters, self.chart_scorer = old_filters, old_scorer
+            for region in assets.values():
+                region.db.close()
+            if info is not None and self.get_cog("Info") is None:
+                await self.add_cog(info)
             return False
-        # Master filters read self.assets while being constructed,
-        # so the new assets must be in place before building them.
-        old_assets = self.assets
-        self.assets = assets
-        try:
-            master_filters = MasterFilterManager(self)
-            chart_scorer = self._make_chart_scorer(assets)
-        except Exception:
-            self.assets = old_assets
-            for a in assets.values():
-                a.db.close()
-            return False
-        for a in old_assets.values():
-            a.db.close()
-        self.master_filters = master_filters
-        self.aliases = aliases
-        self.chart_scorer = chart_scorer
+        for region in old_assets.values():
+            region.db.close()
         clear_asset_filename_cache()
         return True
 
-    async def login(self, token):
-        await Tortoise.init(TORTOISE_ORM)
-        await super(MiyuBot, self).login(token)
-
     async def close(self):
-        await self.session.close()
-        await Tortoise.close_connections()
-        await super(MiyuBot, self).close()
+        try:
+            await super().close()
+        finally:
+            await self.session.close()
+            self.thread_pool.shutdown(wait=True, cancel_futures=True)
+            for assets in self.assets.values():
+                assets.db.close()
 
     async def load_extension(self, name):
         self.extension_names.add(name)

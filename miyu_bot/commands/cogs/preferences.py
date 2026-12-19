@@ -24,42 +24,42 @@ class Preferences(commands.Cog):
     async def setpref(self, ctx: commands.Context, scope: str, name: str, value: str):
         scope = preference_scope_aliases.get(scope)
         if not scope:
-            await ctx.send(f"Invalid scope.")
+            await ctx.send("Invalid scope.")
             return
         if name not in scope.preferences:
-            await ctx.send(f"Invalid preference.")
+            await ctx.send("Invalid preference.")
             return
         preference = scope.preferences[name]
         if not (
             await ctx.bot.is_owner(ctx.author)
             or (scope.has_permissions(ctx) and not preference.is_privileged)
         ):
-            await ctx.send(f"Insufficient permissions.")
+            await ctx.send("Insufficient permissions.")
             return
         if error_message := preference.validate_or_get_error_message(value):
             await ctx.send(f"Invalid value: {error_message}")
             return
         entry = await scope.get_from_context(ctx)
         if not entry:
-            await ctx.send(f"Scope not available in current channel.")
+            await ctx.send("Scope not available in current channel.")
             return
         entry.set_preference(name, value)
         await entry.save()
-        await ctx.send(f"Preference updated.")
+        await ctx.send("Preference updated.")
 
     @commands.hybrid_command(name="getpref", description="", help="")
     async def getpref(self, ctx: commands.Context, scope: str, name: str = ""):
         scope = preference_scope_aliases.get(scope)
         if not scope:
-            await ctx.send(f"Invalid scope.")
+            await ctx.send("Invalid scope.")
             return
         entry = await scope.get_from_context(ctx)
         if not entry:
-            await ctx.send(f"Scope not available in current channel.")
+            await ctx.send("Scope not available in current channel.")
             return
         if name:
             if name not in scope.preferences:
-                await ctx.send(f"Invalid preference.")
+                await ctx.send("Invalid preference.")
                 return
             await ctx.send(
                 str(getattr(entry, scope.preferences[name].attribute_name) or None)
@@ -77,25 +77,25 @@ class Preferences(commands.Cog):
     async def clearpref(self, ctx: commands.Context, scope: str, name: str = ""):
         scope = preference_scope_aliases.get(scope)
         if not scope:
-            await ctx.send(f"Invalid scope.")
+            await ctx.send("Invalid scope.")
             return
         if name not in scope.preferences:
-            await ctx.send(f"Invalid preference.")
+            await ctx.send("Invalid preference.")
             return
         preference = scope.preferences[name]
         if not (
             await ctx.bot.is_owner(ctx.author)
             or (scope.has_permissions(ctx) and not preference.is_privileged)
         ):
-            await ctx.send(f"Insufficient permissions.")
+            await ctx.send("Insufficient permissions.")
             return
         entry = await scope.get_from_context(ctx)
         if not entry:
-            await ctx.send(f"Scope not available in current channel.")
+            await ctx.send("Scope not available in current channel.")
             return
         entry.clear_preference(name)
         await entry.save()
-        await ctx.send(f"Successfully cleared preference.")
+        await ctx.send("Successfully cleared preference.")
 
 
 preference_scope_aliases: Dict[str, Type[PreferenceScope]] = {

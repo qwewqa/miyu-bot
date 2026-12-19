@@ -9,7 +9,7 @@ import discord.ext.commands
 # https://stackoverflow.com/questions/249791/regex-for-quoted-string-with-escaping-quotes
 # https://stackoverflow.com/questions/21105360/regex-find-comma-not-inside-quotes
 # The ` ?` is just so it matches the space after during the replace with blank so there's no double spaces
-from discord.ext.commands import CommandError, BadArgument
+from discord.ext.commands import BadArgument
 
 from miyu_bot.bot.models import all_preferences
 from miyu_bot.bot.servers import SERVER_NAMES
@@ -309,7 +309,7 @@ class ParsedArguments(discord.ext.commands.Converter):
             override = self.single(name)
             if override:
                 if preference.is_privileged and not await ctx.bot.is_owner(ctx.author):
-                    raise ArgumentError(f"Privileged preference.")
+                    raise ArgumentError("Privileged preference.")
                 if error_message := preference.validate_or_get_error_message(override):
                     raise ArgumentError(
                         f'Invalid value "{override}" for preference "{name}": {error_message}'

@@ -3,6 +3,7 @@ from typing import Dict, Tuple, Union, List, Optional
 
 from d4dj_utils.chart.chart import Chart
 from d4dj_utils.chart.score_calculator import ChartScoringData, get_chart_scoring_data
+from d4dj_utils.master.asset_manager import AssetManager
 from d4dj_utils.master.chart_master import ChartMaster
 from d4dj_utils.master.skill_master import SkillMaster
 
@@ -10,6 +11,10 @@ from d4dj_utils.master.skill_master import SkillMaster
 class ChartScorer:
     def __init__(self, chart_masters: Dict[int, ChartMaster]):
         self.chart_masters = chart_masters
+        # Cache by data source as well as ID. The two regions can have
+        # different notes or timings even when the master fields compare equal.
+        self._chart = functools.lru_cache(maxsize=128)(self._load_chart)
+        self._summary = functools.lru_cache(maxsize=8192)(self._build_summary)
 
     def score(
         self,
@@ -33,11 +38,10 @@ class ChartScorer:
                 chart, [s.max_seconds for s in skills]
             )
         else:
-            if self.get_chart(chart.id):
-                scoring_data = self.get_scoring_data(
-                    chart.id, tuple(s.max_seconds for s in skills)
-                )
-            else:
+            scoring_data = self.get_scoring_data(
+                chart, tuple(s.max_seconds for s in skills)
+            )
+            if scoring_data is None:
                 return 0
         return scoring_data.score(
             power=power,
@@ -55,15 +59,26 @@ class ChartScorer:
             long_combo_score_up=long_combo_score_up,
         )
 
-    @functools.lru_cache(maxsize=None)
-    def get_chart(self, cid: int, /) -> Optional[Chart]:
+    @staticmethod
+    def _load_chart(assets: AssetManager, cid: int) -> Optional[Chart]:
         try:
-            return self.chart_masters[cid].load_chart_data()
+            return assets.chart_master[cid].load_chart_data()
         except FileNotFoundError:
             return None
 
-    @functools.lru_cache(maxsize=100000)
+    def _build_summary(
+        self, assets: AssetManager, cid: int, skill_durations: Tuple[float, ...]
+    ) -> Optional[ChartScoringData]:
+        chart = self._chart(assets, cid)
+        return get_chart_scoring_data(chart, skill_durations) if chart else None
+
+    def get_chart(self, chart: ChartMaster | int, /) -> Optional[Chart]:
+        # Legacy ID-only lookups retain the previous JP-first default.
+        master = self.chart_masters[chart] if isinstance(chart, int) else chart
+        return self._chart(master.assets, master.id)
+
     def get_scoring_data(
-        self, cid: int, skill_durations: Tuple[float, ...]
-    ) -> ChartScoringData:
-        return get_chart_scoring_data(self.get_chart(cid), skill_durations)
+        self, cid: ChartMaster | int, skill_durations: Tuple[float, ...]
+    ) -> Optional[ChartScoringData]:
+        master = self.chart_masters[cid] if isinstance(cid, int) else cid
+        return self._summary(master.assets, master.id, skill_durations)

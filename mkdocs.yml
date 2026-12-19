@@ -4,17 +4,24 @@ repo_url: https://github.com/qwewqa/miyu-bot
 theme:
   name: material
   features:
-    - navigation.instant
     - navigation.tabs
     - navigation.sections
 plugins:
   - awesome-pages
   - i18n:
-      default_language: en
+      docs_structure: suffix
       languages:
-        en: English
-        zh_TW: 繁體中文
-        ja: 日本語
+        - locale: en
+          name: English
+          default: true
+        - locale: zh_TW
+          name: 繁體中文
+          theme:
+            language: zh-TW
+        - locale: ja
+          name: 日本語
+          theme:
+            language: ja
 markdown_extensions:
   - admonition
   - pymdownx.details

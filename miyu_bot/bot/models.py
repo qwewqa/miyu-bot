@@ -198,7 +198,7 @@ prefix_pref = Preference(
 )
 loop_pref = Preference(
     "loop",
-    fields.IntField(null=True, index=True),
+    fields.IntField(null=True),
     default_value=None,
     validator=validate_loop_interval,
     transformer=lambda v: int(v),
@@ -221,7 +221,7 @@ server_pref = Preference(
 
 
 class Guild(PreferenceScope):
-    id = fields.BigIntField(pk=True)
+    id = fields.BigIntField(primary_key=True)
 
     scope_name = "Guild"
     timezone = timezone_pref
@@ -244,7 +244,7 @@ class Guild(PreferenceScope):
 
 
 class Channel(PreferenceScope):
-    id = fields.BigIntField(pk=True)
+    id = fields.BigIntField(primary_key=True)
 
     scope_name = "Channel"
     timezone = timezone_pref
@@ -252,6 +252,9 @@ class Channel(PreferenceScope):
     loop = loop_pref
     leaks = leaks_pref
     server = server_pref
+
+    class Meta:
+        indexes = (("loop",),)
 
     @classmethod
     async def get_from_context(cls, ctx: commands.Context):
@@ -266,7 +269,7 @@ class Channel(PreferenceScope):
 
 
 class User(PreferenceScope):
-    id = fields.BigIntField(pk=True)
+    id = fields.BigIntField(primary_key=True)
 
     scope_name = "User"
     timezone = timezone_pref
@@ -287,23 +290,23 @@ class GachaState(Model):
     user_id = fields.BigIntField()
     server_id = fields.IntField()
     gacha_id = fields.IntField()
-    pity_counter = fields.IntField(default=0)
-    total_counter = fields.IntField(default=0)
-    total_roll_counter = fields.IntField(default=0)
+    pity_counter = fields.IntField(default=0, db_default=0)
+    total_counter = fields.IntField(default=0, db_default=0)
+    total_roll_counter = fields.IntField(default=0, db_default=0)
 
     class Meta:
         unique_together = (("user_id", "server_id", "gacha_id"),)
 
 
 class CollectionEntry(Model):
-    user_id = fields.BigIntField(index=True)
+    user_id = fields.BigIntField(db_index=True)
     server_id = fields.IntField()
     gacha_id = fields.IntField()
     table_rate_id = fields.IntField()
     card_id = fields.IntField()
-    first_pulled = fields.IntField(default=0)
-    first_pulled_roll = fields.IntField(default=0)
-    counter = fields.IntField(default=0)
+    first_pulled = fields.IntField(default=0, db_default=0)
+    first_pulled_roll = fields.IntField(default=0, db_default=0)
+    counter = fields.IntField(default=0, db_default=0)
 
     class Meta:
         unique_together = (
@@ -314,8 +317,10 @@ class CollectionEntry(Model):
 class CommandUsageCount(Model):
     guild_id = fields.BigIntField()
     name = fields.CharField(max_length=31)
-    counter = fields.IntField(default=0)
-    date = fields.DateField(default=datetime.date(year=2021, month=1, day=1))
+    counter = fields.IntField(default=0, db_default=0)
+    date = fields.DateField(
+        default=datetime.date(2021, 1, 1), db_default=datetime.date(2021, 1, 1)
+    )
 
     class Meta:
         unique_together = (("guild_id", "name", "date"),)
@@ -324,7 +329,7 @@ class CommandUsageCount(Model):
 class GeneralUsageCount(Model):
     name = fields.TextField()
     date = fields.DateField()
-    counter = fields.IntField(default=0)
+    counter = fields.IntField(default=0, db_default=0)
 
     class Meta:
         unique_together = (("name", "date"),)
@@ -332,7 +337,7 @@ class GeneralUsageCount(Model):
 
 async def log_usage(name: str):
     cnt, _ = await GeneralUsageCount.get_or_create(
-        name=name, date=datetime.datetime.utcnow().date()
+        name=name, date=datetime.datetime.now(datetime.UTC).date()
     )
     cnt.counter = F("counter") + 1
     await cnt.save()

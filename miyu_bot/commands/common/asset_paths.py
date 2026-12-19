@@ -1,22 +1,30 @@
 import hashlib
+import json
+from functools import cache
 from pathlib import Path
 
-_cache = {}
+ASSET_INDEX = Path(".asset-index.json")
+
+
+@cache
+def _published_images():
+    if ASSET_INDEX.is_file():
+        return json.loads(ASSET_INDEX.read_text(encoding="utf-8"))
+    return {}
 
 
 def clear_asset_filename_cache():
-    _cache.clear()
+    _published_images.cache_clear()
+    get_asset_filename.cache_clear()
 
 
+@cache
 def get_asset_filename(path):
     path = Path(path).resolve()
-    if path in _cache:
-        return _cache[path]
+    relative = path.relative_to(Path("assets").resolve())
     if not path.exists():
-        _cache[path] = "unknown.png"
-        return "unknown.png"
+        return _published_images().get(relative.as_posix(), "unknown.png")
     with path.open("rb") as f:
-        result = f'{path.parent.relative_to(Path("assets").resolve()).as_posix()}/{path.stem}.{hashlib.sha256(f.read()).hexdigest()[:8]}{path.suffix}'
-        result = result.split("/", 1)[1]
-        _cache[path] = result
-        return result
+        digest = hashlib.file_digest(f, "sha256").hexdigest()[:8]
+    name = f"{path.stem}.{digest}{path.suffix}"
+    return relative.with_name(name).as_posix().split("/", 1)[-1]

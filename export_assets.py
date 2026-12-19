@@ -5,6 +5,8 @@ from miyu_bot.commands.common.asset_paths import get_asset_filename
 
 
 def main():
+    if any(Path("assets", region).is_dir() for region in ("jp", "en")):
+        raise SystemExit("This legacy exporter cannot process a two-region checkout.")
     for p in ["assets", "assets_en"]:
         base_path = Path(p)
         target_path = Path("export")

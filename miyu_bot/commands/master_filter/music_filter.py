@@ -84,7 +84,7 @@ class MusicFilter(MasterFilter[MusicMaster]):
     def date_compare_converter(self, ctx: PrefContext, s):
         match = re.fullmatch(r"(\d+)/(\d+)/(\d+)", s)
         if not match:
-            raise
+            raise ValueError("Expected a date in YYYY/MM/DD format.")
         y, m, d = (int(n) for n in match.groups())
         if y < 100:
             y += ctx.localize(datetime.now()).year // 100 * 100
@@ -179,7 +179,7 @@ class MusicFilter(MasterFilter[MusicMaster]):
             else:
                 return f"{int(level):>2} "
         else:
-            return f"N/A"
+            return "N/A"
         
     @data_attribute(
         "groovy",
@@ -442,7 +442,7 @@ class MusicFilter(MasterFilter[MusicMaster]):
         if (
             datetime(2019, 1, 1)
             <= song.end_datetime.replace(tzinfo=None)
-            <= datetime.utcnow() + timedelta(days=365)
+            <= datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=365)
         ):
             end_date = discord.utils.format_dt(song.end_datetime)
         else:
@@ -551,7 +551,10 @@ class MusicFilter(MasterFilter[MusicMaster]):
             url=self.bot.asset_url + get_asset_filename(song.jacket_path)
         )
         embed.set_image(url=self.bot.asset_url + get_asset_filename(chart.image_path))
-        chart_data = self.bot.chart_scorer.get_chart(chart.id)
+        chart_data = self.bot.chart_scorer.get_chart(chart)
+        if chart_data is None:
+            embed.description = "Chart data unavailable."
+            return embed
         note_counts = chart_data.get_note_counts()
 
         embed.add_field(

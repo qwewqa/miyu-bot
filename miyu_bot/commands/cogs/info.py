@@ -4,8 +4,6 @@ from discord.ext import commands
 class Info(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        bot.master_filters.reload()
-        self.commands = set()
         self.master_filters = bot.master_filters.filters
         for master_filter in self.master_filters:
             self.load_commands_from_filter(master_filter)
@@ -21,4 +19,8 @@ class Info(commands.Cog):
 
 
 async def setup(bot):
+    # Startup and asset refresh already constructed the complete filter set.
+    # An explicit extension reload still needs to pick up Python edits.
+    if bot.is_ready():
+        bot.master_filters.reload()
     await bot.add_cog(Info(bot))

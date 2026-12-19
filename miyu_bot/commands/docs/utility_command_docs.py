@@ -27,7 +27,7 @@ def generate_cog_docs(
             "ja": "ja",
         }[locale]
         l10n = DocumentationFluentLocalization(
-            [*{locale, "en-US"}],
+            [locale, "en-US"] if locale != "en-US" else [locale],
             [f"docs/{name.lower()}.ftl", "docs/common.ftl"],
             bot.fluent_loader,
         )
@@ -67,6 +67,6 @@ def get_group_docs(
 ) -> MarkdownDocument:
     md = MarkdownDocument()
     md.heading(heading_level, group.qualified_name)
-    for command in group.commands:
+    for command in sorted(group.commands, key=lambda c: c.name):
         md.add(get_command_docs(l10n, command, heading_level=heading_level + 1))
     return md

@@ -70,20 +70,18 @@ class Gacha(commands.Cog):
             1: self.load_image("CharaIcon_RarityIcon_Evolution.png"),
         }
 
-        self.bot.setup_tasks.append(self.preload_card_icons())
+        # Decode grids in the worker pool on demand. Caching both regions
+        # in full would retain hundreds of MiB of decoded images.
+        self._cached_icon = functools.lru_cache(maxsize=128)(self._render_card_icon)
 
         self.l10n = LocalizationManager(self.bot.fluent_loader, "gacha.ftl")
         self.pull_locks = defaultdict(lambda: asyncio.Lock())
 
     def load_image(self, path):
-        image = Image.open(self.base_path / path)
+        with Image.open(self.base_path / path) as src:
+            image = src.convert("RGBA")
         self.images.append(image)
         return image
-
-    async def preload_card_icons(self):
-        for card in self.bot.assets[Server.JP].card_master.values():
-            self.get_card_icon(card)
-            await asyncio.sleep(0)
 
     async def create_pull_image(
         self,
@@ -119,42 +117,36 @@ class Gacha(commands.Cog):
         return img
 
     def get_card_icon(self, card: CardMaster):
-        # Just to avoid caching nonexistent icons, since an asset update may add them
-        if not card.icon_path(0).exists():
+        trained = not card.icon_path(0).is_file()
+        path = card.icon_path(trained)
+        try:
+            modified = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            # An asset refresh may add it later.
             return Image.new("RGBA", (259, 259), (255, 255, 255, 0))
-        else:
-            return self._get_card_icon(card.id)
+        return self._cached_icon(
+            path, modified, card.rarity.star_count, card.character.unit_id,
+            card.attribute_id, trained,
+        )
 
-    @functools.lru_cache(None)
-    def _get_card_icon(self, card_id: int):
-        card = self.bot.assets[Server.JP].card_master[card_id]
+    def _render_card_icon(self, path, _modified, stars, unit_id, attribute_id, trained):
         img = Image.new("RGBA", (259, 259), (255, 255, 255, 0))
-        with Image.open(card.icon_path(0)) as icon:
+        with Image.open(path) as icon:
             img.paste(icon.crop((11, 11, 247, 247)), (12, 12))
 
-        # 1 star frames shouldn't really be needed for gacha anyways
-        # 1 star cards have per-attribute frames so they'd need to be handled a bit differently
-        if card.rarity_id >= 2:
-            img.paste(
-                self.rarity_frames[card.rarity_id],
-                (0, 0),
-                self.rarity_frames[card.rarity_id],
-            )
-        img.paste(
-            self.unit_icons[card.character.unit_id],
-            (2, 2),
-            self.unit_icons[card.character.unit_id],
-        )
-        img.paste(
-            self.attribute_icons[card.attribute_id],
-            (194, 2),
-            self.attribute_icons[card.attribute_id],
-        )
-        for i in range(card.rarity_id):
-            img.paste(self.rarity_icons[0], (3, 211 - i * 39), self.rarity_icons[0])
+        if frame := self.rarity_frames.get(stars):
+            img.paste(frame, (0, 0), frame)
+        unit = self.unit_icons.get(unit_id, self.unit_icons[7])
+        img.paste(unit, (2, 2), unit)
+        if attribute := self.attribute_icons.get(attribute_id):
+            img.paste(attribute, (194, 2), attribute)
+        star = self.rarity_icons[trained]
+        for i in range(stars):
+            img.paste(star, (3, 211 - i * 39), star)
         return img
 
     def cog_unload(self):
+        self._cached_icon.cache_clear()
         for image in self.images:
             image.close()
 

@@ -11,7 +11,6 @@ from miyu_bot.commands.master_filter.locales import valid_locales
 from miyu_bot.commands.master_filter.master_filter import (
     MasterFilter,
     DataAttributeInfo,
-    CommandSourceInfo,
 )
 
 USAGE_PAGE = "/commands/general-usage/"
@@ -27,7 +26,7 @@ def generate_info_command_docs(
 def generate_master_filter_docs(
     bot: MiyuBot, docs_path: Path, master_filter: MasterFilter
 ):
-    for locale in valid_locales:
+    for locale in sorted(valid_locales):
         # needed by mkdocs static i18n plugin
         locale_filename = {
             "en-US": "en",
@@ -35,7 +34,7 @@ def generate_master_filter_docs(
             "ja": "ja",
         }[locale]
         l10n = DocumentationFluentLocalization(
-            [*{locale, "en-US"}],
+            [locale, "en-US"] if locale != "en-US" else [locale],
             [f"docs/{master_filter.name}.ftl", "docs/common.ftl"],
             bot.fluent_loader,
         )
@@ -109,7 +108,8 @@ def get_attribute_help_text(
     localized_name = l10n.format_value(f"attr-{name}", fallback=name)
     md.heading(
         heading_level,
-        attr.name + (f" ({localized_name})" if name != localized_name else ""),
+        (f"`{name}`" if attr.regex else name)
+        + (f" ({localized_name})" if name != localized_name else ""),
     )
     if attr.aliases:
         md.admonition("abstract", "Aliases", ", ".join(attr.aliases))

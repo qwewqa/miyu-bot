@@ -1,40 +1,33 @@
 import asyncio
 import random
 from pathlib import Path
+from timeit import default_timer as timer
 
 from discord import Intents
 
+from main import COGS
 from miyu_bot.bot.bot import MiyuBot
 from miyu_bot.commands.docs.info_command_docs import generate_info_command_docs
-from timeit import default_timer as timer
-
 from miyu_bot.commands.docs.utility_command_docs import generate_utility_command_docs
 
 
-async def main():
+async def main(output=Path(__file__).parent / "docs/commands"):
     start = timer()
 
-    bot = MiyuBot("assets", gen_doc=True, command_prefix="/", intents=Intents.default())
-    bot.gen_doc = True
+    async with MiyuBot(
+        "assets", gen_doc=True, command_prefix="/", intents=Intents.default()
+    ) as bot:
+        for name in COGS:
+            if name != "other":  # Owner utilities have no public docs.
+                await bot.load_extension(f"miyu_bot.commands.cogs.{name}")
 
-    await bot.load_extension("miyu_bot.commands.cogs.info")
-    await bot.load_extension("miyu_bot.commands.cogs.card")
-    await bot.load_extension("miyu_bot.commands.cogs.event")
-    await bot.load_extension("miyu_bot.commands.cogs.music")
-    # Other cog will not have generated docs
-    # await bot.load_extension('miyu_bot.commands.cogs.other')
-    await bot.load_extension("miyu_bot.commands.cogs.preferences")
-    await bot.load_extension("miyu_bot.commands.cogs.audio")
-    await bot.load_extension("miyu_bot.commands.cogs.gacha")
-
-    random.seed(0)
-
-    generate_info_command_docs(
-        bot,
-        Path(__file__).parent / "docs/commands/info",
-        bot.cogs["Info"].master_filters,
-    )
-    generate_utility_command_docs(bot, Path(__file__).parent / "docs/commands/utility")
+        random.seed(0)
+        (output / "info").mkdir(parents=True, exist_ok=True)
+        (output / "utility").mkdir(parents=True, exist_ok=True)
+        generate_info_command_docs(
+            bot, output / "info", bot.cogs["Info"].master_filters
+        )
+        generate_utility_command_docs(bot, output / "utility")
 
     print(f"Generated docs in {timer() - start}s.")
 

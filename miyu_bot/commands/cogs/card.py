@@ -5,7 +5,6 @@ from discord.ext import commands
 
 from miyu_bot.bot.bot import MiyuBot
 from miyu_bot.bot.servers import Server
-from miyu_bot.commands.common.emoji import rarity_emoji_ids
 from miyu_bot.commands.master_filter.localization_manager import LocalizationManager
 
 

@@ -1,4 +1,4 @@
-from typing import List, Optional, TYPE_CHECKING, Union, Callable, Coroutine, Set
+from typing import Optional, TYPE_CHECKING, Union, Callable
 
 import discord
 from discord import Interaction

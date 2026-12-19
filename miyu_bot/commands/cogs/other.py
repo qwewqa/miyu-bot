@@ -6,10 +6,11 @@ import discord
 import yaml
 from discord import app_commands, Interaction
 from discord.ext import commands
-from tortoise.functions import Count, Sum
+from tortoise.functions import Count as Count, Sum  # Count is exposed to local scripts.
 
 from miyu_bot.bot.bot import MiyuBot
 from miyu_bot.bot.models import CommandUsageCount, GeneralUsageCount
+from miyu_bot.commands.common.argument_parsing import ArgumentError
 from miyu_bot.commands.common.fuzzy_matching import romanize, FuzzyMatcher
 from miyu_bot.commands.common.paged_message import run_paged_message
 from miyu_bot.commands.master_filter.localization_manager import LocalizationManager
@@ -21,7 +22,9 @@ class Other(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.logger = logging.getLogger(__name__)
-        bot.setup_tasks.append(self.run_scripts())
+        if bot.config.get("allow_owner_code") is not True:
+            self.eval_cmd.enabled = self.exec_cmd.enabled = False
+        bot.setup_tasks.append(self.run_scripts)
         self.l10n = LocalizationManager(self.bot.fluent_loader, "utility.ftl")
 
     async def run_scripts(self):
@@ -36,9 +39,9 @@ class Other(commands.Cog):
                         **globals(),
                     }
                     v = "async def f():\n" + textwrap.indent(v, "  ")
-                    l = locals()
-                    exec(v, env, l)
-                    f = l["f"]
+                    namespace = locals()
+                    exec(v, env, namespace)
+                    f = namespace["f"]
 
                     try:
                         await f()
@@ -54,14 +57,17 @@ class Other(commands.Cog):
         await self.run_scripts()
 
     async def get_translation(self, text, language):
-        async with self.bot.session.get(
+        key = self.bot.config.get("deepl")
+        if not key:
+            raise ArgumentError("Translation is not configured for this bot.")
+        async with self.bot.session.post(
             "https://api-free.deepl.com/v2/translate",
-            params={
-                "auth_key": self.bot.config["deepl"],
-                "text": text,
-                "target_lang": language,
-            },
+            headers={"Authorization": f"DeepL-Auth-Key {key}"},
+            json={"text": [text], "target_lang": language},
+            timeout=15,
         ) as resp:
+            if resp.status != 200:
+                raise ArgumentError(f"Translation unavailable (HTTP {resp.status}).")
             return (await resp.json())["translations"][0]["text"]
 
     @commands.command(aliases=["t"], hidden=True)
@@ -122,13 +128,13 @@ class Other(commands.Cog):
             else:
                 await self.bot.reload_all_extensions()
                 await ctx.send("Successfully reloaded all extensions.")
-        except:
+        except Exception:
             await ctx.send("Failed to reload extension.")
 
     @commands.command(hidden=True)
     @commands.is_owner()
     async def reload_assets(self, ctx: commands.Context):
-        if self.bot.try_reload_assets():
+        if await self.bot.try_reload_assets():
             await ctx.send("Assets Reloaded.")
         else:
             await ctx.send("Failed to reload assets.")
@@ -177,9 +183,9 @@ class Other(commands.Cog):
             body = body[1:-1]
 
         body = "async def f():\n" + textwrap.indent(body, "  ")
-        l = locals()
-        exec(body, env, l)
-        f = l["f"]
+        namespace = locals()
+        exec(body, env, namespace)
+        f = namespace["f"]
 
         try:
             value = await f()
@@ -200,7 +206,7 @@ class Other(commands.Cog):
         embed = discord.Embed(
             title="Miyu Bot", description="A utility bot for mobile rhythm game D4DJ."
         )
-        embed.set_thumbnail(url=self.bot.user.avatar.url)
+        embed.set_thumbnail(url=self.bot.user.display_avatar.url)
         embed.add_field(name="Developer", value="qwewqa#3948", inline=False)
         embed.add_field(name="Donate", value="https://ko-fi.com/qwewqa", inline=False)
         embed.add_field(

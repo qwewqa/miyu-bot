@@ -1,5 +1,3 @@
-import asyncio
-import itertools
 import re
 from datetime import datetime
 
@@ -22,7 +20,6 @@ class ChartFilter(MasterFilter[ChartMaster]):
     def __init__(self, bot: MiyuBot, master_name: str, name: str):
         super().__init__(bot, master_name, name)
         self.reference_chart = self.bot.assets[Server.JP].chart_master[3200094]
-        self.bot.setup_tasks.append(self.preload_song_scores())
 
     def get_name(self, value: ChartMaster) -> str:
         parts = []
@@ -74,7 +71,7 @@ class ChartFilter(MasterFilter[ChartMaster]):
     def date_compare_converter(self, ctx: PrefContext, s):
         match = re.fullmatch(r"(\d+)/(\d+)/(\d+)", s)
         if not match:
-            raise
+            raise ValueError("Expected a date in YYYY/MM/DD format.")
         y, m, d = (int(n) for n in match.groups())
         if y < 100:
             y += ctx.localize(datetime.now()).year // 100 * 100
@@ -296,13 +293,6 @@ class ChartFilter(MasterFilter[ChartMaster]):
         score = float(score)
         skill_duration = skill_duration and float(skill_duration) or 9
         return f"{self.get_chart_score_formatted(value, score, skill_duration, 0.0, fever=False)}  {self.format_song_duration(value)} "
-
-    _score_cache_keys = {
-        *itertools.product([0, 20, 25, 30, 35, 40, 45, 50, 55, 60], [True, False])
-    }
-
-    async def preload_song_scores(self):
-        pass
 
     def get_chart_score(
         self, chart: ChartMaster, score, skill_duration, fever_multiplier, fever

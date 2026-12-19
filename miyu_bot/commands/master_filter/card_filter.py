@@ -5,7 +5,6 @@ from typing import List
 import discord
 from PIL import ImageColor
 from d4dj_utils.master.card_master import CardMaster
-from d4dj_utils.master.event_specific_bonus_master import EventSpecificBonusMaster
 from d4dj_utils.master.passive_skill_master import PassiveSkillMaster, PassiveSkillType
 from d4dj_utils.master.skill_master import SkillMaster
 
@@ -195,7 +194,7 @@ class CardFilter(MasterFilter[CardMaster]):
     def date_compare_converter(self, ctx: PrefContext, s):
         match = re.fullmatch(r"(\d+)/(\d+)/(\d+)", s)
         if not match:
-            raise
+            raise ValueError("Expected a date in YYYY/MM/DD format.")
         y, m, d = (int(n) for n in match.groups())
         if y < 100:
             y += ctx.localize(datetime.now()).year // 100 * 100
@@ -348,7 +347,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.groovy_score(value) > 0:
             return f"{self.groovy_score(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "groovy_support",
@@ -376,7 +375,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.groovy_support(value) > 0:
             return f"{self.groovy_support(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "solo_groovy",
@@ -415,7 +414,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.constant_score(value) > 0:
             return f"{self.constant_score(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "auto_score",
@@ -447,7 +446,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.auto_score(value) > 0:
             return f"{self.auto_score(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "manual_up",
@@ -473,7 +472,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.manual_up(value) > 0:
             return f"{self.manual_up(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "score_up",
@@ -499,7 +498,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.score_up(value) > 0:
             return f"{self.score_up(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "skill_duration_up",
@@ -527,7 +526,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.skill_duration_up(value) > 0:
             return f"{self.skill_duration_up(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "sympathy",
@@ -552,7 +551,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.sympathy(value) > 0:
             return f"{self.sympathy(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "lifeprotect",
@@ -576,7 +575,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.lifeprotect(value) > 0:
             return f"{self.lifeprotect(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "taphealing",
@@ -600,7 +599,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.taphealing(value) > 0:
             return f"{self.taphealing(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "comboboost",
@@ -624,7 +623,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.comboboost(value) > 0:
             return f"{self.comboboost(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @data_attribute(
         "sympathyplus",
@@ -649,7 +648,7 @@ class CardFilter(MasterFilter[CardMaster]):
         if self.sympathyplus(value) > 0:
             return f"{self.sympathyplus(value):>5.2f}%"
         else:
-            return f"   ---"
+            return "   ---"
 
     @command_source(
         command_args=dict(
@@ -664,6 +663,9 @@ class CardFilter(MasterFilter[CardMaster]):
 
         if card.rarity_id <= 2:
             limit_break = 0
+        elif card.rarity_id in (5, 6, 7):
+            # CP, NV and SP cards only ship with the second illustration.
+            limit_break = 1
 
         color_code = card.character.color_code
         color = (

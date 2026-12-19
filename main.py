@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import json
 import logging
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -10,46 +11,96 @@ import discord
 from discord import Intents
 from discord.ext import commands
 from discord.ext.commands import Cog, when_mentioned
+from tortoise.context import TortoiseContext
 from tortoise.expressions import F
 
-from miyu_bot.bot import models
 from miyu_bot.bot.bot import MiyuBot
 from miyu_bot.bot.models import CommandUsageCount
+from miyu_bot.bot.tortoise_config import TORTOISE_ORM
 from miyu_bot.commands.common.argument_parsing import ArgumentError
 
-logging.basicConfig(level=logging.INFO)
-
-with open("config.json") as f:
-    config = json.load(f)
-    bot_token = config["token"]
+COGS = ("info", "card", "event", "music", "other", "preferences", "audio", "gacha")
 
 
-async def main():
-    intents = Intents.default()
+def read_config(path=Path("config.json")):
+    config = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not isinstance(config, dict):
+        raise ValueError("Expected a JSON object in config.json")
+    for key, env in (
+        ("token", "MIYU_BOT_TOKEN"),
+        ("deepl", "MIYU_DEEPL_KEY"),
+        ("expected_bot_id", "MIYU_EXPECTED_BOT_ID"),
+    ):
+        if value := os.environ.get(env):
+            config[key] = value
+
+    # Older installations store these flags as strings.
+    for key, default in (
+        ("sync", False),
+        ("leaderboard_loop", True),
+        ("allow_owner_code", False),
+    ):
+        value = config.get(key, default)
+        if isinstance(value, str):
+            value = {
+                "true": True,
+                "false": False,
+                "1": True,
+                "0": False,
+                "yes": True,
+                "no": False,
+                "": False,
+            }.get(value.strip().lower())
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} must be a boolean")
+        config[key] = value
+    for key in ("test_guild_id", "expected_bot_id"):
+        if key in config:
+            snowflake = str(config[key])
+            if not snowflake.isdecimal() or int(snowflake) < 1:
+                raise ValueError(f"{key} must be a positive Discord ID")
+            config[key] = int(snowflake)
+    if "owner_ids" in config:
+        owners = config["owner_ids"]
+        if (
+            not isinstance(owners, list)
+            or not owners
+            or not all(str(owner).isdecimal() and int(owner) > 0 for owner in owners)
+        ):
+            raise ValueError("owner_ids must be a nonempty list of Discord user IDs")
+        config["owner_ids"] = {int(owner) for owner in owners}
+    return config
+
+
+async def sync_commands(bot):
+    if not bot.config.get("sync"):
+        return
+    if guild_id := bot.config.get("test_guild_id"):
+        guild = discord.Object(id=guild_id)
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+        return
+    await bot.tree.sync()
+    for gid in (790033228600705044, 821445433276629053):
+        try:
+            await bot.tree.sync(guild=await bot.fetch_guild(gid))
+        except discord.errors.NotFound:
+            pass
+
+
+def create_bot(config):
     bot = MiyuBot(
         "assets",
         command_prefix=when_mentioned,
         case_insensitive=True,
         activity=discord.Game(name="https://miyu-docs.qwewqa.xyz/"),
-        owner_ids={169163991434788865,433089131158175765},
+        # An empty set lets discord.py identify this application's owners.
+        owner_ids=config.get("owner_ids", set()),
         allowed_mentions=discord.AllowedMentions.none(),
-        intents=intents,
+        intents=Intents.default(),
     )
 
     bot.config = config
-
-    scripts_path = Path("scripts.yaml").resolve()
-    if scripts_path.exists():
-        bot.scripts_path = scripts_path
-
-    await bot.load_extension("miyu_bot.commands.cogs.info")
-    await bot.load_extension("miyu_bot.commands.cogs.card")
-    await bot.load_extension("miyu_bot.commands.cogs.event")
-    await bot.load_extension("miyu_bot.commands.cogs.music")
-    await bot.load_extension("miyu_bot.commands.cogs.other")
-    await bot.load_extension("miyu_bot.commands.cogs.preferences")
-    await bot.load_extension("miyu_bot.commands.cogs.audio")
-    await bot.load_extension("miyu_bot.commands.cogs.gacha")
 
     @bot.event
     async def on_ready():
@@ -77,17 +128,6 @@ async def main():
             type(exception), exception, exception.__traceback__, file=sys.stderr
         )
 
-    async def on_start():
-        if config.get("sync"):
-            await bot.tree.sync()
-            for gid in [790033228600705044, 821445433276629053]:
-                try:
-                    await bot.tree.sync(guild=await bot.fetch_guild(gid))
-                except discord.errors.NotFound:
-                    pass
-
-    bot.setup_tasks.append(on_start())
-
     @bot.listen()
     async def on_command(ctx: commands.Context):
         if not ctx.guild:
@@ -95,13 +135,42 @@ async def main():
         cnt, _ = await CommandUsageCount.get_or_create(
             guild_id=ctx.guild.id,
             name=ctx.command.qualified_name,
-            date=datetime.datetime.utcnow().date(),
+            date=datetime.datetime.now(datetime.UTC).date(),
         )
         cnt.counter = F("counter") + 1
         await cnt.save()
 
-    async with bot:
-        await bot.start(bot_token)
+    return bot
 
 
-asyncio.run(main())
+async def load_cogs(bot):
+    for name in COGS:
+        await bot.load_extension(f"miyu_bot.commands.cogs.{name}")
+    bot.setup_tasks.append(lambda: sync_commands(bot))
+
+
+async def main():
+    config = read_config()
+    token = config.pop("token", None)
+    if not token:
+        raise SystemExit("Set token in config.json or export MIYU_BOT_TOKEN.")
+
+    # Tasks inherit the active database context when they are created.
+    async with TortoiseContext() as db:
+        await db.init(config=TORTOISE_ORM)
+        # Fail before connecting to Discord if the schema was never initialized.
+        await CommandUsageCount.exists()
+        async with create_bot(config) as bot:
+            scripts_path = Path("scripts.yaml")
+            if scripts_path.is_file():
+                bot.scripts_path = scripts_path.resolve()
+            await load_cogs(bot)
+            await bot.start(token)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

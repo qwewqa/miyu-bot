@@ -1,7 +1,6 @@
 import asyncio
 import datetime
 import datetime as dt
-import itertools
 import logging
 import math
 from collections import namedtuple
@@ -32,7 +31,9 @@ class Event(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.logger = logging.getLogger(__name__)
-        self.leaderboard_loop.start()
+        self._delivery_failures = {}
+        if not bot.gen_doc and bot.config.get("leaderboard_loop", True):
+            self.leaderboard_loop.start()
         self.l10n = LocalizationManager(self.bot.fluent_loader, "event.ftl")
 
         self.register_cutoff_commands()
@@ -52,14 +53,17 @@ class Event(commands.Cog):
             "t50k",
         ]:
 
-            @commands.hybrid_command(
-                name=cutoff_name,
-                description=f"Displays {cutoff_name} cutoff.",
-            )
-            async def _cutoff(ctx: PrefContext):
-                await self.cutoff(ctx, tier=cutoff_name)
+            self.bot.add_command(self._make_cutoff_command(cutoff_name))
 
-            self.bot.add_command(_cutoff)
+    def _make_cutoff_command(self, cutoff_name):
+        @commands.hybrid_command(
+            name=cutoff_name,
+            description=f"Displays {cutoff_name} cutoff.",
+        )
+        async def _cutoff(ctx: PrefContext):
+            await self.cutoff(ctx, tier=cutoff_name)
+
+        return _cutoff
 
     def cog_unload(self):
         self.leaderboard_loop.cancel()
@@ -367,6 +371,12 @@ class Event(commands.Cog):
 
     valid_tiers = [50, 100, 500, 1000, 2000, 5000, 10000, 20000, 30000, 50000]
 
+    def _delivery_failed(self, channel_id: int, reason: str):
+        # Keep retrying subscriptions, but report only changes in their state.
+        if self._delivery_failures.get(channel_id) != reason:
+            self._delivery_failures[channel_id] = reason
+            self.logger.warning("Leaderboard channel %s: %s", channel_id, reason)
+
     @tasks.loop(minutes=1)
     async def leaderboard_loop(self):
         # Storing this on the bot object allows it to persist past bot reloads
@@ -393,21 +403,17 @@ class Event(commands.Cog):
                             try:
                                 channel = self.bot.get_channel(channel_data.id)
                                 if not channel:
-                                    self.logger.warning(
-                                        f"Failed to get channel for loop (id: {channel_data.id})."
-                                    )
+                                    self._delivery_failed(channel_data.id, "not in cache")
                                     continue
-                                guild_data = await models.Channel.get_or_none(
-                                    id=channel.guild.id
-                                )
                                 if channel_data.preference_set("server"):
                                     channel_server = channel_data.get_preference(
                                         "server"
                                     )
-                                elif guild_data and guild_data.preference_set("server"):
-                                    channel_server = guild_data.get_preference("server")
                                 else:
-                                    channel_server = Server.JP
+                                    guild_data = await models.Guild.get_or_none(id=channel.guild.id)
+                                    channel_server = (
+                                        guild_data.get_preference("server") if guild_data else Server.JP
+                                    )
                                 if channel_server != server:
                                     continue
                                 await channel.send(
@@ -415,11 +421,9 @@ class Event(commands.Cog):
                                         event, interval, data, prev
                                     )
                                 )
-                            except discord.Forbidden:
-                                self.logger.warning(
-                                    f"Failed send for loop (id: {channel_data.id})."
-                                )
-                                continue
+                                self._delivery_failures.pop(channel_data.id, None)
+                            except (discord.Forbidden, discord.NotFound) as exc:
+                                self._delivery_failed(channel_data.id, type(exc).__name__)
         except Exception as e:
             self.logger.warning(
                 f'Error in leaderboard loop: {getattr(e, "message", repr(e))}'
@@ -436,7 +440,7 @@ class Event(commands.Cog):
     @commands.command(
         name="cutoff",
         aliases=["co"],
-        description=f"Displays the cutoffs at different tiers.",
+        description="Displays the cutoffs at different tiers.",
         help="!cutoff 50",
     )
     async def cutoff(self, ctx: PrefContext, *, tier: str = ""):
@@ -496,8 +500,7 @@ class Event(commands.Cog):
         data: List[LBStatistic],
         prev: Optional[List[LBStatistic]],
     ):
-        if prev is None:
-            prev = []
+        previous_by_rank = {entry.rank: entry for entry in prev or []}
         if interval is not None:
             header = f"{event.name} [{interval} min]\n\nRank     Points      Change    Name\n"
         else:
@@ -510,12 +513,12 @@ class Event(commands.Cog):
                 t = f"+{d.points - p.points:,}"
                 return f"{t:>8}"
             else:
-                return f"     ---"
+                return "     ---"
 
         body = "\n".join(
             f"{d.rank:<7,}  {d.points:>10,}  "
-            f'{get_change_text(d, p)}  {d.name.replace("`", " ")}'
-            for d, p in itertools.zip_longest(data, prev)
+            f'{get_change_text(d, previous_by_rank.get(d.rank))}  {d.name.replace("`", " ")}'
+            for d in data
         )
         return f"```{header}{body}```"
 

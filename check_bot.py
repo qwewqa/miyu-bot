@@ -118,14 +118,24 @@ async def check_commands(bot):
                 filesize_limit=MAX_BYTES,
             )
             await button.callback(interaction)
-            (video,) = interaction.edit_original_response.await_args.kwargs[
-                "attachments"
-            ]
+            reply = interaction.edit_original_response.await_args.kwargs
+            (video,) = reply["attachments"]
+            art = cards.animated_art(animated)
             require(
-                Path(video.fp.name) == cards.animation_path(animated)
-                and video.fp.closed,
+                Path(video.fp.name) == art.video and video.fp.closed,
                 "Wrong animation attachment or open file after send",
             )
+            if art.page or art.birthday:
+                links = reply["view"].children
+                require(
+                    [link.url for link in links]
+                    == [
+                        bot.config["card_art_url"] + path.name
+                        for path in (art.page, art.birthday)
+                        if path
+                    ],
+                    "Wrong animation links",
+                )
             print(f"{server.name} animated card shortcut passed")
         else:
             print(f"{server.name} animated card check skipped (no clips)")
@@ -147,7 +157,12 @@ async def check(*, all_charts=False, reload_assets=False, commands=False):
             (await Channel.get(id=1)).language == "en-US",
             "Preference round trip failed",
         )
-        async with create_bot({"sync": False, "leaderboard_loop": False}) as bot:
+        config = {
+            "sync": False,
+            "leaderboard_loop": False,
+            "card_art_url": "https://assets.example/card-art/",
+        }
+        async with create_bot(config) as bot:
             await load_cogs(bot)
             await bot.setup_hook()
             require(len(bot.cogs) == len(COGS), "Incomplete extension set")

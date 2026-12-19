@@ -14,6 +14,7 @@ from concurrent.futures.process import BrokenProcessPool
 from itertools import batched, repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
+from typing import NamedTuple
 
 from d4dj_utils.master.asset_manager import AssetManager
 
@@ -21,20 +22,34 @@ from miyu_bot.commands.common.card_art import (
     ART_DIRECTORY,
     MAX_BYTES,
     REGIONS,
+    CardArt,
     card_key,
     read_index,
-    usable_clip,
+    usable,
 )
 
 FPS = 30
-ENCODER_VERSION = 2
+DURATION_SECONDS = 30
+ENCODER_VERSION = 4
 
 
-def eligible_cards(region: str) -> set[int]:
+class Source(NamedTuple):
+    bundle: Path
+    birthday: int = 0
+
+
+class Job(NamedTuple):
+    source: Source
+    target: Path
+    variant: str
+
+
+def eligible_cards(region: str) -> dict[int, int]:
+    """Return the character birthday (MMDD) for each eligible card."""
     assets = AssetManager(Path("assets", region), drop_extra_fields=True)
     try:
         return {
-            card.id
+            card.id: card.character.birthday
             for card in assets.card_master.values()
             if card.rarity.has_premium_illustration
         }
@@ -47,28 +62,42 @@ def file_hash(path: Path) -> bytes:
         return hashlib.file_digest(src, "sha256").digest()
 
 
-def plan(bundles: dict[str, Path]) -> dict[str, list[str]]:
-    """Group regions by bundle content, including their own shared materials."""
-    from d4dj_utils.card_art import RENDER_VERSION, dependencies
+def plan(sources: dict[str, Source], directory: Path) -> dict[CardArt, list[str]]:
+    """Hash the source files once and invalidate pages and videos independently."""
+    from d4dj_utils.card_art import PAGE_VERSION, RENDER_VERSION, inspect_bundle
 
-    recipe = f"{RENDER_VERSION}/{ENCODER_VERSION}/{FPS}/{MAX_BYTES}".encode()
+    recipe = f"{RENDER_VERSION}/{ENCODER_VERSION}/{FPS}/{DURATION_SECONDS}/{MAX_BYTES}".encode()
     groups = defaultdict(list)
     shared = {}
-    for key, path in bundles.items():
+    for key, (path, birthday) in sources.items():
         try:
-            digest = hashlib.sha256(recipe + file_hash(path))
-            for dep in dependencies(path):
+            dependencies, has_frame = inspect_bundle(path)
+            content = file_hash(path)
+            for dep in dependencies:
                 if dep not in shared:
                     if dep.is_file():
                         shared[dep] = file_hash(dep)
                     else:
                         print(
-                            f"Missing {dep}. Some effects will be absent.",
+                            f"Optional bundle not found: {dep}",
                             file=sys.stderr,
                         )
                         shared[dep] = bytes(32)
-                digest.update(shared[dep])
-            groups[digest.hexdigest()].append(key)
+                content += shared[dep]
+            page_recipe = f"{RENDER_VERSION}/html/{PAGE_VERSION}/{birthday if has_frame else 0}".encode()
+            video = hashlib.sha256(recipe + content).hexdigest()
+            page = hashlib.sha256(page_recipe + content).hexdigest()
+            frame = (
+                hashlib.sha256(recipe + b"/birthday" + content).hexdigest()
+                if has_frame
+                else None
+            )
+            art = CardArt(
+                directory / f"{video}.mp4",
+                directory / f"{page}.html",
+                directory / f"{frame}.mp4" if frame else None,
+            )
+            groups[art].append(key)
         except Exception as error:
             print(f"Skipping {key}: {error}", file=sys.stderr)
     return groups
@@ -99,29 +128,34 @@ def write_video(frames, command: list[str]):
             )
 
 
-def encode(bundle: Path, output: Path):
+def encode(bundle: Path, output: Path, *, birthday=False):
     from d4dj_utils.card_art import NATIVE_SIZE, Scene, render_frames
 
     scene = Scene(bundle)
-    count = round(scene.duration * FPS)
-    if count <= 0:
-        raise ValueError("Empty animation")
-    # Reserve one second for the rate control buffer and 5% for the container.
-    bitrate = int(MAX_BYTES * 8 * 0.95 / (count / FPS + 1))
+    if birthday:
+        from d4dj_utils.card_art import add_birthday_frame
+
+        if not add_birthday_frame(scene):
+            raise ValueError("Missing birthday frame")
+    count = DURATION_SECONDS * FPS
+    # Reserve one second for the rate control buffer and 2% for the container.
+    bitrate = int(MAX_BYTES * 8 * 0.98 / (DURATION_SECONDS + 1))
     width, height = NATIVE_SIZE
     # Tag the converted frames. FFmpeg can discard output-only color flags
     # when it negotiates the raw RGB input format.
     filters = (
         "scale=out_color_matrix=bt709,format=yuv420p,"
-        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+        "setparams=colorspace=bt709:range=limited:color_primaries=bt709:color_trc=bt709"
     )
+    # At this frame size Level 4.0 allows five references. The animation
+    # tune would otherwise double the medium preset's three references.
     # fmt: off
     command = [
         "ffmpeg", "-nostdin", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
         "-r", str(FPS), "-i", "pipe:0",
         "-vf", filters, "-an", "-c:v", "libx264", "-threads", "4",
-        "-tune", "animation", "-level:v", "4.0", "-crf", "24",
+        "-tune", "animation", "-refs", "5", "-level:v", "4.0", "-crf", "20",
         "-maxrate", str(bitrate), "-bufsize", str(bitrate),
         "-movflags", "+faststart", str(output),
     ]
@@ -130,22 +164,28 @@ def encode(bundle: Path, output: Path):
         write_video(frames, command)
 
 
-def render(job: tuple[Path, Path], work_dir: Path) -> tuple[str, str | None]:
-    bundle, target = job
+def render(job: Job, work_dir: Path) -> tuple[Path, str | None]:
+    source, target, variant = job
     try:
         path = work_dir / target.name
-        encode(bundle, path)
-        if not usable_clip(path):
-            raise ValueError("Missing, empty or oversized clip")
+        if variant == "page":
+            from d4dj_utils.card_art import render_page
+
+            html = render_page(source.bundle, birthday=source.birthday)
+            path.write_text(html, encoding="utf-8")
+        else:
+            encode(source.bundle, path, birthday=variant == "birthday")
+        if not usable(path):
+            raise ValueError(f"Missing, empty or oversized {variant}")
         path.replace(target)
     except Exception as error:
-        return target.stem, f"{bundle}: {error}"
-    return target.stem, None
+        return target, f"{source.bundle} ({variant}): {error}"
+    return target, None
 
 
 def render_batch(batch, jobs):
     # The parent owns the scratch directory so a driver crash leaves no partial files.
-    directory = batch[0][1].parent
+    directory = batch[0].target.parent
     with (
         TemporaryDirectory(dir=directory, prefix=".render-") as tmp,
         ProcessPoolExecutor(
@@ -171,15 +211,15 @@ def render_jobs(pending, jobs):
                 "Worker crashed. Retrying remaining batch one card at a time.",
                 file=sys.stderr,
             )
-            for bundle, target in batch[done:]:
+            for job in batch[done:]:
                 try:
-                    yield from render_batch([(bundle, target)], 1)
+                    yield from render_batch([job], 1)
                 except BrokenProcessPool as error:
-                    yield target.stem, f"{bundle}: {error}"
+                    yield job.target, f"{job.source.bundle} ({job.variant}): {error}"
 
 
 def build(
-    bundles: dict[str, Path],
+    bundles: dict[str, Source],
     directory: Path,
     jobs: int,
     force: bool,
@@ -189,27 +229,29 @@ def build(
     directory.mkdir(exist_ok=True, parents=True)
     index = read_index(directory)
     print(f"Checking {len(bundles)} card bundles", flush=True)
-    groups = plan(bundles)
+    groups = plan(bundles, directory)
     failures = len(bundles) - sum(map(len, groups.values()))
     if not groups:
         return failures
-    pending = []
-    for digest, keys in groups.items():
-        clip = directory / f"{digest}.mp4"
-        if not force and usable_clip(clip):
-            index.update(dict.fromkeys(keys, digest))
-        else:
-            pending.append((bundles[keys[0]], clip))
-
-    print(f"{len(groups)} distinct clips, {len(pending)} to render", flush=True)
-    for i, (digest, error) in enumerate(render_jobs(pending, jobs), 1):
+    pending = {}
+    for art, keys in groups.items():
+        for kind, target in art._asdict().items():
+            if target and (force or not usable(target)):
+                pending[target] = Job(bundles[keys[0]], target, kind)
+    print(f"{len(groups)} distinct cards, {len(pending)} files to render", flush=True)
+    failed = set()
+    for i, (target, error) in enumerate(render_jobs(pending.values(), jobs), 1):
         if error:
-            failures += len(groups[digest])
+            failed.add(target)
             print(error, file=sys.stderr, flush=True)
-        else:
-            index.update(dict.fromkeys(groups[digest], digest))
         if i % 25 == 0 or i == len(pending):
-            print(f"Processed {i}/{len(pending)} clips", flush=True)
+            print(f"Processed {i}/{len(pending)} files", flush=True)
+
+    for art, keys in groups.items():
+        if failed.intersection(art):
+            failures += len(keys)
+        else:
+            index.update(dict.fromkeys(keys, art))
 
     # Leave other regions and the last good version of failed renders intact.
     for key in list(index):
@@ -217,8 +259,12 @@ def build(
             del index[key]
     with TemporaryDirectory(dir=directory, prefix=".render-") as tmp:
         path = Path(tmp) / "index.json"
+        entries = {
+            key: {kind: file.stem for kind, file in art._asdict().items() if file}
+            for key, art in index.items()
+        }
         path.write_text(
-            json.dumps(index, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+            json.dumps(entries, sort_keys=True, indent=2) + "\n", encoding="utf-8"
         )
         path.replace(directory / "index.json")
     print("Restart the bot or reload its assets to pick up the updated index.")
@@ -229,9 +275,13 @@ def prune(directory: Path):
     index = read_index(directory)
     if not index:
         raise SystemExit("Cannot prune without a populated index")
-    used = set(index.values())
-    for path in directory.glob("*.mp4"):
-        if re.fullmatch("[0-9a-f]{64}", path.stem) and path.stem not in used:
+    used = {file for art in index.values() for file in art if file}
+    for path in directory.iterdir():
+        if (
+            path not in used
+            and re.fullmatch(r"[0-9a-f]{64}\.(mp4|html)", path.name)
+            and path.is_file()
+        ):
             path.unlink()
 
 
@@ -241,7 +291,9 @@ def main():
     parser.add_argument("--all", action="store_true", help="render every eligible card")
     parser.add_argument("--region", choices=REGIONS, help="default: both regions")
     parser.add_argument(
-        "--prune", action="store_true", help="remove clips outside the current index"
+        "--prune",
+        action="store_true",
+        help="remove unreferenced files after a completed build and bot reload",
     )
     parser.add_argument(
         "--bundle-root",
@@ -252,7 +304,7 @@ def main():
     parser.add_argument(
         "--jobs", type=int, default=1, help="concurrent renders (default: 1)"
     )
-    parser.add_argument("--force", action="store_true", help="rebuild existing clips")
+    parser.add_argument("--force", action="store_true", help="rebuild existing files")
     args = parser.parse_args()
     if sum((bool(args.cards), args.all, args.prune)) != 1:
         parser.error("Specify one or more card IDs, --all or --prune")
@@ -275,13 +327,13 @@ def main():
             parser.error(f"Missing or empty masters for {region}")
         if args.all and not root.is_dir():
             parser.error(f"Missing {root}. Check --bundle-root")
-        for card_id in sorted(eligible if args.all else eligible & requested):
+        for card_id in sorted(eligible if args.all else eligible.keys() & requested):
             path = root / f"ondemand_premium_card_{card_id:09d}"
             if not args.all and not path.is_file():
                 parser.error(
                     f"Missing {path}. Check your bundle checkout or --bundle-root"
                 )
-            bundles[card_key(region, card_id)] = path
+            bundles[card_key(region, card_id)] = Source(path, eligible[card_id])
             found.add(card_id)
     if missing := requested - found:
         parser.error(f"Unknown or ineligible card IDs: {sorted(missing)}")

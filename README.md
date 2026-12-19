@@ -36,13 +36,13 @@ For the full integration check, add `--commands --reload-assets --all-charts`. T
 
 ### Animated card art
 
-The card view keeps its still image. **Animated art** posts a silent MP4 in a separate message. Use `cards $animated` to list cards with a playable clip in the selected region. The button is disabled for other cards. The bot needs permission to attach files and checks the interaction's upload limit.
+Use `cards $animated` to list cards with a playable video in the selected region. **Animated art** posts a separate 30-second MP4 and leaves the card view in place. With hosting configured, the same message links to the interactive viewer and, for cards with a birthday frame, a second video showing that frame. If the video exceeds the interaction's upload limit or the bot lacks permission to attach files, it sends a direct video link.
 
-Rendering runs offline. The bot reads `card-art/index.json` when loading assets and opens a finished clip on demand. Card commands work without installing the renderer or FFmpeg.
+The bot reads `card-art/index.json` on asset load. Rendering is offline. The bot can serve finished files without the render dependencies or FFmpeg.
 
-#### Generating clips
+#### Generating the files
 
-To generate clips, use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. If the bot uses a sparse checkout, `--bundle-root /path/to/data` can point to another parent of `jp/` and `en/`. Masters always come from `assets/`.
+Use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. If the bot uses a sparse checkout, `--bundle-root /path/to/data` can point to another parent of `jp/` and `en/`. Masters always come from `assets/`.
 
 ```sh
 uv run --locked --group render python render_card_art.py --region jp 040110001
@@ -50,31 +50,40 @@ uv run --locked --group render python render_card_art.py --all --jobs 2
 uv run --locked python check_bot.py --commands --reload-assets
 ```
 
-For a sparse Git checkout, you can export a single card from the current index without changing the checkout patterns. Use a clean index that matches the masters. A partial clone may download the selected files.
+For a sparse Git checkout, export the card bundles without changing checkout patterns. Use a clean index that matches the masters. A partial clone may download the selected files. For a single card, replace the nine question marks with its zero-padded ID and pass that ID instead of `--all`.
 
 ```sh
 bundles=$(mktemp -d)
-git -C assets checkout-index --ignore-skip-worktree-bits --prefix="$bundles/" -- \
-  jp/AssetBundles/Android/ondemand_premium_card_040110001 \
-  jp/AssetBundles/Android/premium_card_shared
-uv run --locked --group render python render_card_art.py --bundle-root "$bundles" --region jp 040110001
+git -C assets ls-files -z -- \
+  '*/AssetBundles/Android/ondemand_premium_card_?????????' \
+  '*/AssetBundles/Android/premium_card_shared' \
+  '*/AssetBundles/Android/live_notes_shared' |
+  git -C assets checkout-index --ignore-skip-worktree-bits --prefix="$bundles/" -z --stdin
+uv run --locked --group render python render_card_art.py --bundle-root "$bundles" --all
 ```
 
-Start with one worker on a small machine. Each worker runs one graphics context and one encoder with four threads. Allow about 2 GiB per worker for Mesa software rendering. In a two-core Linux container, four clips took 4 min 54 s and peaked at 1.21 GiB. With a 1 GiB limit, the same clips took 7 min 35 s.
+The temporary bundle directory can be removed after rendering. The bot only needs the generated files.
 
-Keep the input revision fixed during a run and use one producer per output directory. Missing optional effects produce warnings. If a worker crashes, the producer retries the remaining jobs in its batch individually. Failed cards leave their previous video intact and the batch exits with an error. Run the same command again to reuse completed videos.
+Start with one worker on a small machine. Each worker uses one graphics context and four encoder threads. Keep the inputs fixed during a run and use one producer per output directory. The producer shares files across regions when the bundle, dependencies and relevant settings match.
 
-#### Video quality and storage
+Missing optional effects produce warnings. A failed job leaves its previous entry in place, and the batch exits with an error. Rerun the command to reuse completed files. Use `--force` for damaged files. After a master update, run `--all` to remove ineligible entries from the index.
 
-The encoder keeps the game's 1528 × 1016 frame at 30 fps. It uses H.264 Level 4.0, BT.709 color, 4:2:0 chroma, CRF 24 and a bitrate limit based on duration. The hard file limit is 8 MiB. An eight-second clip of `040110001` took 4 MiB, compared with 15 MiB for a half-resolution GIF at 15 fps. With FFmpeg and ffprobe installed, run `MIYU_TEST_FFMPEG=1 uv run --locked pytest -q tests/test_card_art.py` to check the encoded format.
+#### Videos and viewer
 
-For disk planning, a batch of 2,380 JP and EN card entries produced 1,297 distinct videos totaling 5.15 GiB. The median was 3.92 MiB and the largest was 7.29 MiB. A full rebuild with new settings needs room for both generations until the old files are pruned.
+Both video variants are silent H.264 at 1528 × 1016 and 30 fps. They use Level 4.0, BT.709, 4:2:0 chroma, CRF 20, the animation tune and a 48 MiB ceiling. A clip can cut on replay because the animation tracks have independent clocks. The videos omit live widgets.
 
-#### Updating the cache
+Each HTML file contains a standalone WebGL 2 player and the card's textures and motion. It plays continuously at the browser's refresh rate. Save it from the viewer to play offline. NV clocks use device time. Settings show the available overrides for the card, including the date, watch, birthday frame, weather and gauges. Unavailable account and weather data stay blank or show the card's unavailable indicator until set manually.
 
-Clips are shared only when their source bundle, dependencies and render settings match. After updating the data, rerun `--all` or pass the changed card IDs. Use `--force` to replace damaged clips. Bump `ENCODER_VERSION` when changing the encoding recipe.
+In a full build, 2,380 JP and EN entries shared 1,297 standard videos, 36 birthday videos and 1,297 pages. The videos used 23.1 GiB and the pages used 4.5 GiB. The median standard video was 16.9 MiB. Only 144 standard videos fit a 10 MiB upload limit, so hosting matters even for video playback.
 
-If the bot runs elsewhere, copy the MP4s first and publish the index last. Reload the bot's assets or restart it. Once no process needs the old clips, `uv run --locked python render_card_art.py --prune` removes unreferenced cache files. Keep the generated `card-art/` directory out of Git.
+#### Hosting and updates
+
+1. Copy the generated `.mp4` and `.html` files to a static directory using the original filenames. Serve them as `video/mp4` and `text/html; charset=utf-8`. Allow inline scripts and styles on the viewer pages. Enable gzip or Brotli for HTML.
+2. Set `card_art_url` in `config.json` to that directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. An absent or empty setting disables links. In that mode, users can only receive videos that Discord accepts as attachments.
+3. Keep the files and `index.json` in the bot's local `card-art/` directory. When moving the cache to a different machine, copy the index last. Reload the bot's assets or restart it. The index is private to the bot.
+4. After a successful rebuild and reload, `uv run --locked python render_card_art.py --prune` removes local files outside the current index. Old links in Discord still use the previous filenames, so consider their lifetime separately on the host.
+
+Keep the generated directory out of Git. A rebuild with new settings needs space for both generations until pruning. Bump `ENCODER_VERSION` when changing the encoder recipe. With FFmpeg and ffprobe installed, run `MIYU_TEST_FFMPEG=1 uv run --locked pytest -q tests/test_card_art.py` to verify the output format.
 
 ### Development database and credentials
 

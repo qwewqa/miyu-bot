@@ -1,7 +1,7 @@
 name = Card
 description = Card related commands.
 
-command-card-description = Card details. Select **Animated art** to play the premium illustration in a separate message. The button is available when the selected region has a video for that card.
+command-card-description = Shows card details. Select **Animated art** to get a 30-second video in a separate message. When available, **Interactive art** opens the full animation in your browser and **Birthday video** plays the version with a birthday frame.
 command-cards-description = Card list.
 
 name-desc = Card name.

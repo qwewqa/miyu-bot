@@ -2,7 +2,6 @@ import os
 import re
 from contextlib import closing
 from datetime import datetime
-from pathlib import Path
 from typing import List
 
 import aiohttp
@@ -14,7 +13,12 @@ from d4dj_utils.master.skill_master import SkillMaster
 
 from miyu_bot.bot.bot import PrefContext
 from miyu_bot.commands.common.asset_paths import get_asset_filename
-from miyu_bot.commands.common.card_art import MAX_BYTES, available_animations, card_key
+from miyu_bot.commands.common.card_art import (
+    MAX_BYTES,
+    CardArt,
+    available_animations,
+    card_key,
+)
 from miyu_bot.commands.common.emoji import (
     attribute_emoji_ids_by_attribute_id,
     unit_emoji_ids_by_unit_id,
@@ -228,9 +232,9 @@ class CardFilter(MasterFilter[CardMaster]):
 
     @data_attribute("animated", is_flag=True)
     def animated(self, card: CardMaster):
-        return self.animation_path(card) is not None
+        return self.animated_art(card) is not None
 
-    def animation_path(self, card: CardMaster) -> Path | None:
+    def animated_art(self, card: CardMaster) -> CardArt | None:
         # The region shortcut can change the card without changing preferences.
         if card.rarity.has_premium_illustration:
             return self.animations.get(card_key(card.assets.path.name, card.id))
@@ -823,46 +827,73 @@ class CardFilter(MasterFilter[CardMaster]):
             await interaction.response.defer()
             return
 
-        unavailable = self.l10n[ctx].format_value("animation-unavailable")
+        art = self.animated_art(card)
+        localize = self.l10n[ctx].format_value
+        unavailable = localize("animation-unavailable")
         respond = interaction.response.send_message
-
-        path = self.animation_path(card)
-        if not path or not interaction.app_permissions.attach_files:
+        if not art:
             return await respond(unavailable, ephemeral=True)
+
         region = card.assets.path.name
-        filename = f"card_{region}_{card.id:09d}.mp4"
-        try:
-            video = discord.File(path, filename=filename)
-        except OSError:
-            return await respond(unavailable, ephemeral=True)
-        with closing(video):
-            size = os.fstat(video.fp.fileno()).st_size
-            if not 0 < size <= min(interaction.filesize_limit, MAX_BYTES):
-                return await respond(unavailable, ephemeral=True)
-            self.uploading_messages.add(message_id)
-            try:
-                await interaction.response.defer(thinking=True)
-                caption = f"[{region.upper()}] {self.format_card_name(card)}"
-                await self._upload_animation(interaction, video, caption, unavailable)
-            finally:
-                self.uploading_messages.discard(message_id)
-
-    @staticmethod
-    async def _upload_animation(interaction, video, caption, unavailable):
-        try:
-            await interaction.edit_original_response(
-                content=caption,
-                attachments=[video],
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except (discord.HTTPException, aiohttp.ClientError, OSError) as error:
-            # Resolve the deferred response even if the attachment was rejected.
-            await interaction.edit_original_response(content=unavailable, attachments=[])
-            if isinstance(error, discord.HTTPException) and (
-                error.status in (403, 413) or error.code == 40005
+        caption = f"[{region.upper()}] {self.format_card_name(card)}"
+        base = self.bot.config.get("card_art_url", "").rstrip("/")
+        options = {"allowed_mentions": discord.AllowedMentions.none()}
+        if base and (art.page or art.birthday):
+            links = discord.ui.View(timeout=None)
+            for path, label, emoji in (
+                (art.page, "animation-viewer", None),
+                (art.birthday, "birthday-video", "🎂"),
             ):
-                return
-            raise
+                if path:
+                    links.add_item(
+                        discord.ui.Button(
+                            label=localize(label), emoji=emoji, url=f"{base}/{path.name}"
+                        )
+                    )
+            options["view"] = links
+
+        fallback = (
+            dict(content=f"{caption}\n{base}/{art.video.name}", **options)
+            if base
+            else None
+        )
+
+        async def send_link():
+            if fallback:
+                return await respond(**fallback)
+            return await respond(unavailable, ephemeral=True)
+
+        self.uploading_messages.add(message_id)
+        try:
+            if not interaction.app_permissions.attach_files:
+                return await send_link()
+            filename = f"card_{region}_{card.id:09d}.mp4"
+            try:
+                video = discord.File(art.video, filename=filename)
+            except OSError:
+                return await respond(unavailable, ephemeral=True)
+            with closing(video):
+                size = os.fstat(video.fp.fileno()).st_size
+                if not 0 < size <= MAX_BYTES:
+                    return await respond(unavailable, ephemeral=True)
+                if size > interaction.filesize_limit:
+                    return await send_link()
+                await interaction.response.defer(thinking=True)
+                edit = interaction.edit_original_response
+                try:
+                    await edit(content=caption, attachments=[video], **options)
+                except (discord.HTTPException, aiohttp.ClientError, OSError) as error:
+                    # Discord can reject a file below the advertised limit.
+                    await edit(
+                        attachments=[], **(fallback or {"content": unavailable})
+                    )
+                    if isinstance(error, discord.HTTPException) and (
+                        error.status in (403, 413) or error.code == 40005
+                    ):
+                        return
+                    raise
+        finally:
+            self.uploading_messages.discard(message_id)
 
     @animation_shortcut.check
     def check_animation_shortcut(self, card: CardMaster, _ctx):

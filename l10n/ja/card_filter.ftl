@@ -34,4 +34,6 @@ card-id = メンバーID: { $card-id }
 
 card-search = メンバー検索
 card-animation = 動くイラスト
+animation-viewer = ブラウザで見る
+birthday-video = 誕生日動画
 animation-unavailable = ここでは動画を添付できません。静止画はメンバー詳細でご覧ください。

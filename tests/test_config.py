@@ -42,6 +42,11 @@ def test_owner_list_and_explicit_code_setting(tmp_path):
         {"owner_ids": []},
         {"owner_ids": [-1]},
         {"allow_owner_code": "maybe"},
+        {"card_art_url": 3},
+        {"card_art_url": "/card-art/"},
+        {"card_art_url": "https://example.org/?test=1"},
+        {"card_art_url": "https://example.org/art#"},
+        {"card_art_url": "https://example.org/a b/"},
     ],
 )
 def test_bad_settings_fail_before_connecting(tmp_path, settings):

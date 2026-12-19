@@ -6,6 +6,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import discord
 from discord import Intents
@@ -26,6 +27,20 @@ def read_config(path=Path("config.json")):
     config = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if not isinstance(config, dict):
         raise ValueError("Expected a JSON object in config.json")
+    if "card_art_url" in config and config["card_art_url"] != "":
+        base = config["card_art_url"]
+        url = urlsplit(base if isinstance(base, str) else "")
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username is not None
+            or "?" in base
+            or "#" in base
+            or any(char.isspace() for char in base)
+        ):
+            raise ValueError(
+                "card_art_url must be an HTTP(S) directory URL or an empty string"
+            )
     for key, env in (
         ("token", "MIYU_BOT_TOKEN"),
         ("deepl", "MIYU_DEEPL_KEY"),

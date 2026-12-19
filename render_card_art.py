@@ -44,12 +44,17 @@ class Job(NamedTuple):
     variant: str
 
 
-def eligible_cards(region: str) -> dict[int, int]:
-    """Return the character birthday (MMDD) for each eligible card."""
-    assets = AssetManager(Path("assets", region), drop_extra_fields=True)
+def regional_sources(
+    data: Path, region: str, *, bundle_root: Path | None = None
+) -> dict[int, Source]:
+    """Pair each eligible card's prefab with its character's birthday (MMDD)."""
+    root = (bundle_root or data) / region / "AssetBundles" / "Android"
+    assets = AssetManager(data / region, drop_extra_fields=True)
     try:
         return {
-            card.id: card.character.birthday
+            card.id: Source(
+                root / f"ondemand_premium_card_{card.id:09d}", card.character.birthday
+            )
             for card in assets.card_master.values()
             if card.rarity.has_premium_illustration
         }
@@ -101,6 +106,29 @@ def plan(sources: dict[str, Source], directory: Path) -> dict[CardArt, list[str]
         except Exception as error:
             print(f"Skipping {key}: {error}", file=sys.stderr)
     return groups
+
+
+def file_jobs(groups, sources) -> dict[Path, Job]:
+    """Different cards and regions can share an output file."""
+    return {
+        target: Job(sources[keys[0]], target, kind)
+        for art, keys in groups.items()
+        for kind, target in art._asdict().items()
+        if target
+    }
+
+
+def write_index(path: Path, index: dict[str, CardArt]):
+    entries = {
+        key: {kind: file.stem for kind, file in art._asdict().items() if file}
+        for key, art in index.items()
+    }
+    with TemporaryDirectory(dir=path.parent, prefix=".render-") as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_text(
+            json.dumps(entries, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
+        staged.replace(path)
 
 
 def write_video(frames, command: list[str]):
@@ -193,7 +221,13 @@ def render_batch(batch, jobs):
             mp_context=multiprocessing.get_context("spawn"),
         ) as pool,
     ):
-        yield from pool.map(render, batch, repeat(Path(tmp)))
+        work = Path(tmp)
+        if jobs == 1:
+            # The publisher uploads each file before requesting the next one.
+            for job in batch:
+                yield pool.submit(render, job, work).result()
+        else:
+            yield from pool.map(render, batch, repeat(work))
 
 
 def render_jobs(pending, jobs):
@@ -233,14 +267,14 @@ def build(
     failures = len(bundles) - sum(map(len, groups.values()))
     if not groups:
         return failures
-    pending = {}
-    for art, keys in groups.items():
-        for kind, target in art._asdict().items():
-            if target and (force or not usable(target)):
-                pending[target] = Job(bundles[keys[0]], target, kind)
+    pending = [
+        job
+        for path, job in file_jobs(groups, bundles).items()
+        if force or not usable(path)
+    ]
     print(f"{len(groups)} distinct cards, {len(pending)} files to render", flush=True)
     failed = set()
-    for i, (target, error) in enumerate(render_jobs(pending.values(), jobs), 1):
+    for i, (target, error) in enumerate(render_jobs(pending, jobs), 1):
         if error:
             failed.add(target)
             print(error, file=sys.stderr, flush=True)
@@ -257,16 +291,7 @@ def build(
     for key in list(index):
         if key.partition("/")[0] in complete_regions and key not in bundles:
             del index[key]
-    with TemporaryDirectory(dir=directory, prefix=".render-") as tmp:
-        path = Path(tmp) / "index.json"
-        entries = {
-            key: {kind: file.stem for kind, file in art._asdict().items() if file}
-            for key, art in index.items()
-        }
-        path.write_text(
-            json.dumps(entries, sort_keys=True, indent=2) + "\n", encoding="utf-8"
-        )
-        path.replace(directory / "index.json")
+    write_index(directory / "index.json", index)
     print("Restart the bot or reload its assets to pick up the updated index.")
     return failures
 
@@ -322,18 +347,20 @@ def main():
     regions = (args.region,) if args.region else REGIONS
     for region in regions:
         root = args.bundle_root / region / "AssetBundles" / "Android"
-        eligible = eligible_cards(region)
+        eligible = regional_sources(
+            Path("assets"), region, bundle_root=args.bundle_root
+        )
         if not eligible:
             parser.error(f"Missing or empty masters for {region}")
         if args.all and not root.is_dir():
             parser.error(f"Missing {root}. Check --bundle-root")
         for card_id in sorted(eligible if args.all else eligible.keys() & requested):
-            path = root / f"ondemand_premium_card_{card_id:09d}"
+            path = eligible[card_id].bundle
             if not args.all and not path.is_file():
                 parser.error(
                     f"Missing {path}. Check your bundle checkout or --bundle-root"
                 )
-            bundles[card_key(region, card_id)] = Source(path, eligible[card_id])
+            bundles[card_key(region, card_id)] = eligible[card_id]
             found.add(card_id)
     if missing := requested - found:
         parser.error(f"Unknown or ineligible card IDs: {sorted(missing)}")

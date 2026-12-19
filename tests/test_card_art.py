@@ -36,6 +36,43 @@ def test_index_only_advertises_usable_files(tmp_path):
     assert available_animations(tmp_path) == {"jp/000000001": CardArt(paths[0])}
 
 
+def test_published_region_supersedes_local_cache(tmp_path):
+    root = tmp_path / "data"
+    (root / "jp").mkdir(parents=True)
+    old = "a" * 64
+    (tmp_path / (old + ".mp4")).write_bytes(b"clip")
+    (tmp_path / "index.json").write_text(
+        json.dumps({"jp/000000111": old, "en/000000111": old})
+    )
+    manifest = root / "jp/card-art.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "jp/000000222": {
+                    "video": "b" * 64,
+                    "page": "c" * 64,
+                    "birthday": "d" * 64,
+                },
+                "en/000000222": old,
+            }
+        )
+    )
+    local = available_animations(tmp_path)
+    assert set(local) == {"jp/000000111", "en/000000111"}
+    assert available_animations(tmp_path, published_root=root) == {
+        "en/000000111": local["en/000000111"],
+        "jp/000000222": CardArt(
+            tmp_path / ("b" * 64 + ".mp4"),
+            tmp_path / ("c" * 64 + ".html"),
+            tmp_path / ("d" * 64 + ".mp4"),
+        ),
+    }
+    manifest.write_text("{")
+    assert available_animations(tmp_path, published_root=root) == {
+        "en/000000111": local["en/000000111"]
+    }
+
+
 @pytest.mark.parametrize(
     "index",
     [
@@ -137,14 +174,16 @@ async def test_video_links_to_viewer_and_optional_birthday(shortcut, birthday):
     assert [(button.label, button.url) for button in links] == expected
 
 
-@pytest.mark.parametrize("case", ["oversized", "denied", "413", "40005"])
+@pytest.mark.parametrize("case", ["hosted", "oversized", "denied", "413", "40005"])
 async def test_full_quality_link_if_upload_not_possible(shortcut, case):
     cards, card, interaction, path = shortcut
     cards.bot.config["card_art_url"] = "https://assets.example/card-art/"
     cards.animations["en/000000123"] = CardArt(
         path, path.with_suffix(".html"), path.with_name("frame.mp4")
     )
-    if case == "oversized":
+    if case == "hosted":
+        path.unlink()
+    elif case == "oversized":
         interaction.filesize_limit = 3
     elif case == "denied":
         interaction.app_permissions.attach_files = False
@@ -155,7 +194,7 @@ async def test_full_quality_link_if_upload_not_possible(shortcut, case):
         )
         interaction.edit_original_response.side_effect = [error, None]
     await cards.animation_shortcut("ctx", card, Server.EN, interaction)
-    if case in {"oversized", "denied"}:
+    if case in {"hosted", "oversized", "denied"}:
         interaction.response.defer.assert_not_awaited()
         reply = interaction.response.send_message.await_args.kwargs
     else:
@@ -255,16 +294,6 @@ async def test_upload_timeout_keeps_the_hosted_link(shortcut):
     assert reply["attachments"] == []
     assert reply["content"].endswith("/card-art/clip.mp4")
     assert not cards.uploading_messages
-
-
-@pytest.fixture
-def inline_workers(monkeypatch):
-    # Keep the real staging directory and retry logic, but use synthetic encodes.
-    monkeypatch.setattr(
-        render_card_art,
-        "ProcessPoolExecutor",
-        lambda **kwargs: nullcontext(SimpleNamespace(map=map)),
-    )
 
 
 def test_render_failure_preserves_last_complete_clip(

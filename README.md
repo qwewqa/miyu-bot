@@ -36,11 +36,33 @@ For the full integration check, add `--commands --reload-assets --all-charts`. T
 
 ### Animated card art
 
-Use `cards $animated` to list cards with a playable video in the selected region. **Animated** posts a separate 30-second MP4 and leaves the card view in place. With hosting configured, the same message links to the interactive viewer and, for cards with a birthday frame, a second video showing that frame. If the video exceeds the interaction's upload limit or the bot lacks permission to attach files, it sends a direct video link.
+Use `cards $animated` to list cards with a playable video in the selected region. **Animated** sends a 30-second MP4 in a separate message. The bot attaches a local copy when permissions and the upload limit allow it. Otherwise it links to the hosted video. The same message can link to the interactive viewer and a second video with the birthday frame.
 
-The bot reads `card-art/index.json` on asset load. Rendering is offline. The bot can serve finished files without the render dependencies or FFmpeg.
+#### Publishing with regional updates
 
-#### Generating the files
+Run the Kotlin `updateAssets` task on the producer with a full data checkout. Keep `miyu-next`, `miyu-bot` and `d4dj-utils` beside each other. The producer needs uv, the rendering tools below and an AWS CLI v2 profile with permission to list the bucket's `card-art/` prefix and put objects there. Set `ORG_GRADLE_PROJECT_cardArtBucket` in the producer environment or supply the bucket for one run from `miyu-next`.
+
+```sh
+sh gradlew updateAssets --args="<version-hash> jp" -PcardArtBucket=BUCKET_NAME
+```
+
+After a successful update, the publisher compares the regional bundles, dependencies and render settings against the existing S3 filenames. It renders and uploads only missing files. Commit the resulting `jp/card-art.json` or `en/card-art.json` alongside that region's other data, outside `docs/`. Existing objects stay available for old Discord messages.
+
+For a first publication, a retry or a renderer change, run the publisher directly from `miyu-bot`. A change to a shared bundle can require rendering every card that uses it. Check the count with `--dry-run` before a large rebuild. Remove the flag to publish. Run both regions for a first publication or a change that affects both.
+
+```sh
+uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME --dry-run
+```
+
+A failed run leaves the previous regional index in place. Retry before committing the data. A retry reuses successful uploads, even on a machine with an empty cache.
+
+#### Serving hosted cards
+
+Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. On each data update, pull the regional indexes along with the masters and reload the bot's assets or restart. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
+
+The published index takes precedence for its region. The bot can still attach matching MP4s from `card-art/`. With no published index for a region it uses the local `card-art/index.json` and available files. In that case, set the URL only if you have also hosted the local files. An empty or absent `card_art_url` enables local attachments only.
+
+#### Rendering a local cache
 
 Use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. If the bot uses a sparse checkout, `--bundle-root /path/to/data` can point to another parent of `jp/` and `en/`. Masters always come from `assets/`.
 
@@ -76,12 +98,9 @@ Each HTML file contains a standalone WebGL 2 player and the card's textures and 
 
 In a full build, 2,380 JP and EN entries shared 1,297 standard videos, 36 birthday videos and 1,297 pages. The videos used 23.1 GiB and the pages used 4.5 GiB. The median standard video was 16.9 MiB. Only 144 standard videos fit a 10 MiB upload limit, so hosting matters even for video playback.
 
-#### Hosting and updates
+For manual hosting, copy the MP4 and HTML files under their original names. Serve them as `video/mp4` and `text/html; charset=utf-8`. Allow inline scripts and styles and enable HTML compression. Keep the indexes private.
 
-1. Copy the generated `.mp4` and `.html` files to a static directory using the original filenames. Serve them as `video/mp4` and `text/html; charset=utf-8`. Allow inline scripts and styles on the viewer pages. Enable gzip or Brotli for HTML.
-2. Set `card_art_url` in `config.json` to that directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. An absent or empty setting disables links. In that mode, users can only receive videos that Discord accepts as attachments.
-3. Keep the files and `index.json` in the bot's local `card-art/` directory. When moving the cache to a different machine, copy the index last. Reload the bot's assets or restart it. The index is private to the bot.
-4. After a successful rebuild and reload, `uv run --locked python render_card_art.py --prune` removes local files outside the current index. Old links in Discord still use the previous filenames, so consider their lifetime separately on the host.
+When moving a local cache, copy `index.json` last. After a successful local rebuild and reload, `uv run --locked python render_card_art.py --prune` removes files outside the local index. It never removes S3 objects.
 
 Keep the generated directory out of Git. A rebuild with new settings needs space for both generations until pruning. Bump `ENCODER_VERSION` when changing the encoder recipe. With FFmpeg and ffprobe installed, run `MIYU_TEST_FFMPEG=1 uv run --locked pytest -q tests/test_card_art.py` to verify the output format.
 

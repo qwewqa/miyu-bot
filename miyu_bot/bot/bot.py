@@ -45,9 +45,9 @@ class MiyuBot(commands.Bot):
     config: dict
     scripts_path: Optional[Path]
 
-    def __init__(self, asset_path, gen_doc: bool = False, *args, **kwargs):
+    def __init__(self, asset_path, gen_doc: bool = False, *args, config=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.config = {}
+        self.config = {} if config is None else config
         self.setup_tasks = []
         self.gen_doc = gen_doc
         self.asset_path = Path(asset_path)

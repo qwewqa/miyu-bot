@@ -1,4 +1,4 @@
-"""Local files shared by the offline renderer and the Discord bot."""
+"""Card art indexes shared by the producer and the Discord bot."""
 
 import json
 import logging
@@ -11,6 +11,7 @@ from typing import NamedTuple
 from miyu_bot.bot.servers import Server
 
 ART_DIRECTORY = Path("card-art")
+PUBLISHED_INDEX = "card-art.json"
 MAX_BYTES = 48 * 1024 * 1024
 REGIONS = tuple(server.name.lower() for server in Server)
 logger = logging.getLogger(__name__)
@@ -26,9 +27,11 @@ class CardArt(NamedTuple):
     birthday: Path | None = None
 
 
-def read_index(directory: Path) -> dict[str, CardArt]:
+def read_index(directory: Path, *, manifest: Path | None = None) -> dict[str, CardArt]:
+    """Resolve the indexed filenames against the bot's optional media cache."""
+    path = manifest or directory / "index.json"
     try:
-        entries = json.loads((directory / "index.json").read_text(encoding="utf-8"))
+        entries = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     if not isinstance(entries, dict):
@@ -72,7 +75,7 @@ def usable(path: Path) -> bool:
     )
 
 
-def available_animations(directory: Path = ART_DIRECTORY) -> dict[str, CardArt]:
+def _local_animations(directory: Path) -> dict[str, CardArt]:
     try:
         index = read_index(directory)
     except (OSError, ValueError):
@@ -93,3 +96,28 @@ def available_animations(directory: Path = ART_DIRECTORY) -> dict[str, CardArt]:
         for key, (video, page, birthday) in index.items()
         if video in ready
     }
+
+
+def available_animations(
+    directory: Path = ART_DIRECTORY, *, published_root: Path | None = None
+) -> dict[str, CardArt]:
+    """A published region replaces that region's local index, including removals."""
+    if published_root is None:
+        return _local_animations(directory)
+
+    result = {}
+    local = None
+    for region in REGIONS:
+        manifest = published_root / region / PUBLISHED_INDEX
+        if manifest.is_file():
+            try:
+                entries = read_index(directory, manifest=manifest)
+            except (OSError, ValueError):
+                logger.exception("Could not load %s", manifest)
+                continue
+        else:
+            if local is None:
+                local = _local_animations(directory)
+            entries = local
+        result.update((k, v) for k, v in entries.items() if k.startswith(region + "/"))
+    return result

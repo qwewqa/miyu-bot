@@ -14,7 +14,7 @@ from main import COGS, create_bot, load_cogs
 from miyu_bot.bot.bot import PrefContext
 from miyu_bot.bot.models import Channel
 from miyu_bot.bot.servers import Server
-from miyu_bot.commands.common.card_art import MAX_BYTES
+from miyu_bot.commands.common.card_art import MAX_BYTES, usable
 
 
 def block_network(event, args):
@@ -118,22 +118,26 @@ async def check_commands(bot):
                 filesize_limit=MAX_BYTES,
             )
             await button.callback(interaction)
-            reply = interaction.edit_original_response.await_args.kwargs
-            (video,) = reply["attachments"]
             art = cards.animated_art(animated)
-            require(
-                Path(video.fp.name) == art.video and video.fp.closed,
-                "Wrong animation attachment or open file after send",
-            )
+            base = bot.config["card_art_url"].rstrip("/") + "/"
+            if usable(art.video):
+                reply = interaction.edit_original_response.await_args.kwargs
+                (video,) = reply["attachments"]
+                require(
+                    Path(video.fp.name) == art.video and video.fp.closed,
+                    "Wrong animation attachment or open file after send",
+                )
+            else:
+                reply = interaction.response.send_message.await_args.kwargs
+                require(
+                    reply["content"].endswith(base + art.video.name),
+                    "Wrong hosted video link",
+                )
             if art.page or art.birthday:
                 links = reply["view"].children
                 require(
                     [link.url for link in links]
-                    == [
-                        bot.config["card_art_url"] + path.name
-                        for path in (art.page, art.birthday)
-                        if path
-                    ],
+                    == [base + path.name for path in (art.page, art.birthday) if path],
                     "Wrong animation links",
                 )
             print(f"{server.name} animated card shortcut passed")
@@ -160,7 +164,7 @@ async def check(*, all_charts=False, reload_assets=False, commands=False):
         config = {
             "sync": False,
             "leaderboard_loop": False,
-            "card_art_url": "https://assets.example/card-art/",
+            "card_art_url": "https://assets.example/card-art",
         }
         async with create_bot(config) as bot:
             await load_cogs(bot)

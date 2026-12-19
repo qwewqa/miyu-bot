@@ -106,6 +106,7 @@ async def sync_commands(bot):
 def create_bot(config):
     bot = MiyuBot(
         "assets",
+        config=config,
         command_prefix=when_mentioned,
         case_insensitive=True,
         activity=discord.Game(name="https://miyu-docs.qwewqa.xyz/"),
@@ -114,8 +115,6 @@ def create_bot(config):
         allowed_mentions=discord.AllowedMentions.none(),
         intents=Intents.default(),
     )
-
-    bot.config = config
 
     @bot.event
     async def on_ready():

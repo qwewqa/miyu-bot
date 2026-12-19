@@ -37,7 +37,10 @@ from miyu_bot.commands.master_filter.master_filter import (
 class CardFilter(MasterFilter[CardMaster]):
     def __init__(self, bot, master_name, name):
         super().__init__(bot, master_name, name)
-        self.animations = {} if bot.gen_doc else available_animations()
+        self.animations = {}
+        if not bot.gen_doc:
+            published = bot.asset_path if bot.config.get("card_art_url") else None
+            self.animations = available_animations(published_root=published)
         self.uploading_messages: set[int] = set()
 
     def get_name(self, value: CardMaster) -> str:
@@ -871,12 +874,10 @@ class CardFilter(MasterFilter[CardMaster]):
             try:
                 video = discord.File(art.video, filename=filename)
             except OSError:
-                return await respond(unavailable, ephemeral=True)
+                return await send_link()
             with closing(video):
                 size = os.fstat(video.fp.fileno()).st_size
-                if not 0 < size <= MAX_BYTES:
-                    return await respond(unavailable, ephemeral=True)
-                if size > interaction.filesize_limit:
+                if not 0 < size <= min(interaction.filesize_limit, MAX_BYTES):
                     return await send_link()
                 await interaction.response.defer(thinking=True)
                 edit = interaction.edit_original_response

@@ -1,31 +1,80 @@
 # Deploying Miyu
 
-| Task | What you need |
-| --- | --- |
-| [Apply published game data](#apply-published-data) | `miyu-bot` and [SSH access](#local-setup) |
-| [Deploy code](#deploy-code) | SSH and the [bot, library and chart extension](#code-checkouts) |
-| [Publish JP or EN assets](#publishing) or [rebuild animations](#publish-animations-separately) | [Publisher setup](#publisher-setup), including write access to `miyu-data` and S3 |
-| [Set up a host](#host-setup) and [start the first release](#first-deployment) | Host administrator and database access |
-| [Apply migrations](#schema-changes) | Code deployment access and the database migration login |
-| [Check the service](#service-status) or [recover a failed update](#recovery) | SSH and, for logs, access to the system journal |
+**[Update JP or EN assets](#publishing)** · [Apply published data](#apply-published-data) · [Deploy code](#deploy-code) · [Host setup](#host-setup) · [Recovery](#recovery)
+
+## Publishing
+
+Run these commands from `miyu-next` after [publisher setup](#publisher-setup). Use the latest [asset hash](#asset-hash) for `ASSET_HASH`, `jp` or `en` for `REGION` and the bucket name without `s3://` for `BUCKET_NAME`.
+
+### Update a region
+
+Check that `assets/` (the `miyu-data` checkout) is clean on `master` with no unpushed commits, then pull. [Resume an interrupted update](#interrupted-runs-and-push-conflicts) without pulling.
+
+```sh
+git -C assets status --untracked-files=all
+git -C assets pull --ff-only origin master
+```
+
+Gradle downloads and converts the game data, then uploads card animations.
+
+```sh
+sh gradlew updateAssets --args="ASSET_HASH REGION" -PcardArtBucket=BUCKET_NAME
+```
+
+Wait for `N to render and upload` and `BUILD SUCCESSFUL`. Zero is fine. If the count is missing, [check the publisher](#interrupted-runs-and-push-conflicts) before continuing.
+
+### Static exports
+
+Preview the upload of static images from `assets/docs/` to the bucket root.
+
+```sh
+aws s3 sync assets/docs/ s3://BUCKET_NAME/ --size-only --no-follow-symlinks --dryrun
+```
+
+If the preview lists uploads, check that they're all expected images under `music_jacket/` or `ondemand/`, then sync. Never add `--delete`. It could erase videos and older charts.
+
+```sh
+aws s3 sync assets/docs/ s3://BUCKET_NAME/ --size-only --no-follow-symlinks
+```
+
+### Push the data
+
+```sh
+git -C assets add -- REGION docs
+git -C assets status --untracked-files=all
+```
+
+Check that all changes are staged under `REGION/` or `docs/`. Skip the commit and push if the checkout is clean and up to date.
+
+```sh
+git -C assets commit -m "ASSET_HASH REGION"
+git -C assets push origin master
+git -C assets rev-parse HEAD
+```
+
+Save the commit ID after the push succeeds. If both regions changed, [repeat the update](#update-a-region) with the other region and hash. Apply the final commit once.
+
+If another maintainer deploys, send them the regions, the final commit ID and a card or song to check.
 
 ## Routine updates
 
-Run `deploy.py` from `miyu-bot` on your workstation. Substitute your SSH alias for `miyu-prod`. The `data`, `check` and `code` commands require an active release. For a new host or a switch from the old installation, start with [host setup](#host-setup).
+These commands need a running release. For a new host or a switch from the old installation, see [First deployment](#first-deployment). If a data update requires [new code](#deploy-code), deploy the code first.
 
 ### Apply published data
 
-Wait for the publisher to send the region and `miyu-data` commit ID. If the new masters need a code change, deploy compatible code first.
+Run this from `miyu-bot`, replacing `miyu-prod` with your [SSH alias](#local-setup). The host fetches the latest `master` and restarts the bot if the data changed.
 
 ```sh
 python deploy.py miyu-prod data
 ```
 
-The host fetches the latest `master` and checks that it can fast-forward. Both regions must have `Master/CardMaster.msgpack` and `card-art.json`. The bot stays online until the merge.
+Compare the ID after `Discord ready with data` with the published commit. If you see `Data is current`, use the ID on the first line. [Check the deployment](#wrong-commit-or-failed-restart) if the IDs differ or the bot fails to restart.
 
-Compare the ID after `Discord ready with data` with the one you received. If you see `Data is current`, the bot kept running and the first line gives the ID. If the IDs differ, check with the publisher for a newer push. Try the changed cards or songs in Discord.
+In Discord, check a changed card or song for each region you updated.
 
 ### Deploy code
+
+With the [code checkouts](#code-checkouts) ready, run `check` from `miyu-bot`.
 
 ```sh
 python deploy.py miyu-prod check
@@ -63,128 +112,70 @@ After a restart, mention the bot with `info` in a test server and check what cha
 
 After editing `/etc/miyu/miyu.env` or `/etc/miyu/config.json`, restart with `python deploy.py miyu-prod activate RELEASE_NAME`. Use the last component of the path printed by `readlink`. Adding `/etc/miyu/scripts.yaml` for the first time requires a new build to create its symlink.
 
-## Publishing
-
-Run one region at a time. JP and EN share `docs/`, some media and the `master` branch. The examples update JP. For EN, use the EN hash and substitute `en` for `jp` throughout, including the Git commands.
+## Asset tools and retries
 
 ### Asset hash
 
-The latest `d4dj-version-checker` report gives the asset hash followed by the region (`ASSET_HASH jp` or `ASSET_HASH en`). Use those 40 hexadecimal characters for Gradle. The host uses the Git commit ID you get after publishing.
+Use the 40 hexadecimal characters from the latest `d4dj-version-checker` report for your region. Check recent updates with `git -C assets log -5 --oneline` from `miyu-next`. Gradle accepts older hashes, so confirm the report is current.
 
-Only run the checker if you need a fresh report. **Every run prints credentials.** A missing config or token also creates a game account. Keep the output private and the config out of Git.
+If you need a fresh report, build the checker in `d4dj-rpc` with the .NET 6 SDK and `dotnet build d4dj-version-checker -c Release`. **Every run prints credentials.** A missing config or token also creates a game account. Keep the output private and config files out of Git.
 
-To build the checker from `d4dj-rpc`, use the .NET 6 SDK and `dotnet build d4dj-version-checker -c Release`. Run it in the directory containing the DLL and your existing `config_jp.msgpack` or `config_en.msgpack`. Pass only the region to avoid posting to a webhook.
-
-```sh
-dotnet d4dj-version-checker.dll jp
-```
-
-Copy the value after `Version Hash`. Leave out the revision in parentheses.
-
-### Update a region
-
-After [publisher setup](#publisher-setup), work in `miyu-next`. The data lives in its own Git checkout under `assets/`. Don't run the bot's older `update_assets.py` or `export_assets.py` here. They expect a different directory layout.
+Run it beside the DLL and your existing `config_jp.msgpack` or `config_en.msgpack`. Pass only `jp` or `en` to avoid posting to a webhook.
 
 ```sh
-git -C assets status --untracked-files=all
+dotnet d4dj-version-checker.dll REGION
 ```
 
-For a fresh update, check that `master` is clean with no unpushed commits. If resuming your own update for the same hash, skip the pull, remove only the `.update-*` files your run left at the root of `assets/` and retry the failed step.
+Copy the value after `Version Hash` without the revision in parentheses.
+
+### Interrupted runs and push conflicts
+
+From `miyu-next`, retry the same region and hash without pulling again. If you stopped Gradle mid-update, remove only the `.update-*` files it left at the root of `assets/`.
+
+| Problem | What to do |
+| --- | --- |
+| Download or conversion failed | Fix the error and rerun [`updateAssets`](#update-a-region). |
+| `Skipped stamp audio` | Check `vgmstream-cli` and the WAV files under `assets/REGION/plain/voice/stamp/`. |
+| No animation count or failed upload after `Asset update complete.` | Check the bucket setting and [retry the animations](#publish-animations-separately). A blank bucket skips publishing. |
+| Most animations need uploading unexpectedly | Stop and check the bucket, renderer revisions and shared bundles. [Preview the upload](#publish-animations-separately) before retrying. |
+| Unexpected files in the static preview | Compare with `git -C assets status --short --untracked-files=all -- docs`. Check for tracked files missing from S3 and remove stray files such as `.DS_Store` from `docs/`. |
+| Static sync failed | Repeat the [sync](#static-exports) before pushing. |
+
+A failed push can leave `master` ahead even with a clean checkout. Check `git -C assets log -1 --oneline` and retry `git -C assets push origin master`. If someone pushed first, inspect their changes. Never force-push.
 
 ```sh
-git -C assets pull --ff-only origin master
+git -C assets fetch origin master
+git -C assets log --stat HEAD..FETCH_HEAD
 ```
 
-Replace `ASSET_HASH` and `BUCKET_NAME`. On Windows use `.\gradlew.bat` in place of `sh gradlew`. You can omit `-PcardArtBucket=BUCKET_NAME` if `ORG_GRADLE_PROJECT_cardArtBucket` already holds the bucket name.
+For independent changes, run `git -C assets rebase FETCH_HEAD`, review the result and push again. Use the new commit ID. If the updates overlap, move `assets/` outside the repositories, [clone a fresh copy](#publisher-setup) and check the latest report before repeating the update.
 
-```sh
-sh gradlew updateAssets --args="ASSET_HASH jp" -PcardArtBucket=BUCKET_NAME
-```
+### Wrong commit or failed restart
 
-`updateAssets` writes to `assets/jp/` and `assets/docs/`. After `Asset update complete.`, look for `jp: N cards, N files, N to render and upload` and wait for `BUILD SUCCESSFUL`. A blank bucket setting skips publishing even when Gradle succeeds. Unchanged media can leave `card-art.json` identical.
-
-If the download or conversion failed, fix the error and rerun `updateAssets`. If the publisher failed or the count never appeared after `Asset update complete.`, [run the publisher directly](#publish-animations-separately).
-
-### Static exports
-
-Gradle leaves the static images on disk. From `miyu-next`, preview the sync of **only `assets/docs/`** to the bucket root. The filenames include a content hash, so `--size-only` avoids uploading unchanged files after a fresh clone.
-
-```sh
-aws s3 sync assets/docs/ s3://BUCKET_NAME/ --size-only --no-follow-symlinks --dryrun
-git -C assets status --short --untracked-files=all -- docs
-```
-
-Expect `music_jacket/` and `ondemand/` paths. The preview calls both new files and replacements `upload`. Check unexpected paths against Git. A tracked export may be missing from S3. The AWS CLI also picks up ignored files such as `.DS_Store`. Move stray files out of `docs/` and preview again.
-
-If the preview lists uploads, rerun without `--dryrun`. Never add `--delete`. That could erase `card-art/` and older charts.
-
-```sh
-aws s3 sync assets/docs/ s3://BUCKET_NAME/ --size-only --no-follow-symlinks
-```
-
-### Push the data
-
-From `miyu-next`, review the checkout once both uploads have finished. If a sync failed, rerun it before committing.
-
-```sh
-git -C assets status --untracked-files=all
-git -C assets diff --stat
-```
-
-Stop if the checkout is clean. If most of `jp/card-art.json` changed unexpectedly, check the bot and library revisions and whether a shared bundle changed.
-
-For a regional update, stage the region and its exports together.
-
-```sh
-git -C assets add -- jp docs
-```
-
-For an animation-only rebuild, stage the changed indexes instead. Include both on the first upload.
-
-```sh
-git -C assets add -- jp/card-art.json en/card-art.json
-```
-
-Check the staged paths before committing.
-
-```sh
-git -C assets diff --cached --name-status
-```
-
-Use the hash and region as the commit message, or describe the rebuild for an animation-only change.
-
-```sh
-git -C assets commit -m "ASSET_HASH jp"
-git -C assets push origin master
-git -C assets rev-parse HEAD
-```
-
-After a successful push, send the region and commit ID to whoever will [apply the data](#apply-published-data). For two consecutive updates send the final ID. On a new host, check that revision during [first deployment](#first-deployment).
-
-If someone pushed first, run `git -C assets fetch origin master` and inspect `git -C assets log --stat HEAD..FETCH_HEAD`. Never force-push.
-
-- For independent changes, rebase your unpublished commit with `git -C assets rebase FETCH_HEAD`, review it and push again. Send the new ID.
-- For overlapping updates, move your `assets/` checkout outside the repositories to preserve your commit. [Clone a fresh copy](#publisher-setup) at `miyu-next/assets` and redo the update from the new tip.
+If the host reports a different commit ID, confirm the push reached `origin/master` and check for a newer push. For a failed restart, see [Recovery](#recovery).
 
 ### Publish animations separately
 
-For the first upload or a renderer change, do just the `status` and `pull` steps in [Update a region](#update-a-region). For a retry, keep the files from the interrupted run. Run the preview from `miyu-bot`.
+For a retry, keep the files Gradle wrote. For a first upload or a renderer change, [update the checkout](#update-a-region) through the pull step. Preview from `miyu-bot`.
 
 ```sh
-uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME --dry-run
+uv run --locked --group render python publish_card_art.py ../miyu-next/assets REGION --bucket BUCKET_NAME --dry-run
 ```
 
-Check the counts, then rerun without `--dry-run`. The counts print before rendering starts, so wait for the command to exit successfully.
+Check the counts and rerun without `--dry-run`. The publisher reuses completed uploads and writes `REGION/card-art.json` only on success. Ask the bucket administrator to fix damaged objects.
 
-The publisher reuses completed uploads in S3 under `card-art/`, renders missing files and verifies upload sizes. It replaces `jp/card-art.json` only on success. Report empty or damaged objects to the bucket administrator. Rerunning the publisher won't replace them.
+After a retry, return to [Static exports](#static-exports). For a rebuild, run each affected region and stage only the changed indexes from `miyu-next`. On the first upload, publish both regions and sync the [static images](#static-exports) for a new bucket.
 
-- For a regional retry, return to [Static exports](#static-exports) in `miyu-next`.
-- For a first upload, run both regions and sync the [static exports](#static-exports) if the bucket is new. Then [push both indexes](#push-the-data) together.
-- For a renderer change, run each affected region and [push the changed indexes](#push-the-data).
+```sh
+git -C assets add -- jp/card-art.json en/card-art.json
+git -C assets status --untracked-files=all
+```
+
+If the indexes changed, commit them with a description of the rebuild, push `master` and [apply the data](#apply-published-data).
 
 ## Local setup
 
-`deploy.py` uses OpenSSH and the Python 3.8+ standard library. On macOS, Linux or Windows, substitute `python3` or `py` for `python` if needed. Use the agreed `miyu-bot` revision. Check for local edits to `deploy_host.py` because `data` and `activate` send that file directly.
+`deploy.py` uses OpenSSH and the Python 3.8+ standard library. Substitute `python3` or `py` for `python` if needed. Use the agreed `miyu-bot` revision. Check for local edits to `deploy_host.py` because `data` and `activate` send that file directly.
 
 Give the host administrator your SSH public key. Each maintainer uses a separate key. Ask for the hostname and host key fingerprint, then add an alias to `~/.ssh/config` with your own key path.
 
@@ -211,17 +202,22 @@ Commit or set aside changes in all three checkouts, including untracked files. Y
 
 ### Publisher setup
 
-Keep `miyu-next`, `miyu-bot` and `d4dj-utils` side by side at the release revisions. Publishing needs no chart extension, bot token or SSH access to the bot host.
+Keep `miyu-next`, `miyu-bot` and `d4dj-utils` side by side at the release revisions. Gradle uses the local renderer, so set aside unpublished code changes. Publishing needs no bot token, chart extension or SSH access to the host.
 
-From `miyu-next`, clone the private `miyu-data` repository using its Git URL for `MIYU_DATA_URL`. You need push access to `master` and a full working tree with `jp/`, `en/` and `docs/`. A shallow clone works. The first run downloads missing audio and video files that Git ignores.
+From `miyu-next`, clone the private `miyu-data` repository using its Git URL for `MIYU_DATA_URL`. You need push access to `master` and a full working tree with `jp/`, `en/` and `docs/`. A shallow clone works.
 
 ```sh
 git clone -b master MIYU_DATA_URL assets
 ```
 
-- Install JDK 17 and put `vgmstream-cli` and `pngquant` on `PATH`. To test the converters, set `MIYU_TEST_CONVERTERS=1` and run `sh gradlew test --rerun-tasks`.
+The first run downloads missing audio and video files that Git ignores. The bot's older `update_assets.py` and `export_assets.py` scripts use a different layout.
+
+- Install JDK 17 and put `vgmstream-cli` and `pngquant` on `PATH`. On Windows use `.\gradlew.bat` in place of `sh gradlew`.
 - Install `uv`, FFmpeg with `libx264` and OpenGL 3.3 or newer (EGL on Linux).
-- Use AWS CLI v2 with `s3api put-object --if-none-match` support. Get the bucket name and region, configure the region and set `AWS_PROFILE` if you use a named profile. You need `s3:ListBucket` on the bucket and `s3:PutObject` on `card-art/*`, `music_jacket/*` and `ondemand/*`. For animations alone, both permissions can be limited to the `card-art/` prefix.
+- Use AWS CLI v2 with `s3api put-object --if-none-match` support. Configure your AWS credentials and the bucket's region. Set `AWS_PROFILE` for a named profile.
+- You need `s3:ListBucket` on the bucket and `s3:PutObject` on `card-art/*`, `music_jacket/*` and `ondemand/*`. For animations alone, both permissions can be limited to `card-art/`.
+
+To test the converters, set `MIYU_TEST_CONVERTERS=1` and run `sh gradlew test --rerun-tasks`. If you set `ORG_GRADLE_PROJECT_cardArtBucket` to the bucket name, you can omit `-PcardArtBucket=BUCKET_NAME` from `updateAssets`.
 
 ### Python on the host
 

@@ -2,7 +2,11 @@
 
 A Discord utility bot for D4DJ Groovy Mix. See the [command guide](https://miyu-docs.qwewqa.xyz/) or [invite the public bot](https://discord.com/api/oauth2/authorize?client_id=789314370999287808&permissions=388160&scope=bot).
 
-For server setup, code releases, regional game updates and recovery, see [Deploying Miyu](DEPLOY.md).
+## Maintenance
+
+For a new version report, [update JP or EN assets](DEPLOY.md#publishing). If another maintainer already pushed the data, [apply their update to the bot](DEPLOY.md#apply-published-data).
+
+[Deploying Miyu](DEPLOY.md) also covers server setup, code releases, migrations and recovery.
 
 ## Local development
 
@@ -42,7 +46,7 @@ Use `cards $animated` to list cards with a playable video in the selected region
 
 #### Publishing with regional updates
 
-Follow [Publishing](DEPLOY.md#publishing) for regional updates, retries and renderer changes. Once the files are online and the data commit is on `master`, a maintainer with SSH access can [apply the update](DEPLOY.md#apply-published-data).
+The [regional update](DEPLOY.md#publishing) publishes new animations through Gradle. To retry an interrupted upload or publish a renderer change, [run the card publisher separately](DEPLOY.md#publish-animations-separately).
 
 #### Serving hosted cards
 

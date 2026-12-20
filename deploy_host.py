@@ -91,7 +91,9 @@ def current_release(activating):
     if not running and not (
         activating and state["ActiveState"] in ("inactive", "failed")
     ):
-        raise RuntimeError(f"Expected a running {UNIT} with a current release.")
+        raise RuntimeError(
+            f"{UNIT} is {state['ActiveState']}. See Recovery in DEPLOY.md."
+        )
     if not current.is_symlink():
         if not running and not current.exists():
             return None, False
@@ -114,9 +116,9 @@ def point_to(directory):
 
 
 def service(action):
+    # Type=notify makes systemctl start wait for Discord's on_ready event.
     subprocess.run(["sudo", "-n", "systemctl", action, UNIT], check=True)
     if action == "start":
-        # Type=notify makes start wait for Discord's on_ready event.
         subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=True)
 
 
@@ -144,15 +146,36 @@ def restart(change, undo, *, was_running=True):
         raise RuntimeError(f"{failure} Restored the previous state.") from failure
 
 
+def check_data_files():
+    for path in DATA_FILES:
+        if not (ROOT / "data" / path).is_file():
+            raise RuntimeError(f"Missing {path} in the data checkout.")
+
+
 def update_data(old):
     git("fetch", "--no-tags", "origin", "master")
     new = git("rev-parse", "FETCH_HEAD")
     if new == old:
+        check_data_files()
         print("Data is current. No restart needed.")
         return
-    git("merge-base", "--is-ancestor", old, new)
+    try:
+        git("merge-base", "--is-ancestor", old, new)
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            raise RuntimeError(
+                "Cannot fast-forward the data checkout to origin/master. "
+                "Reconcile the host's local commits first."
+            ) from error
+        raise
+    files = git("ls-tree", "-r", "--name-only", new, "--", *DATA_FILES).splitlines()
     for path in DATA_FILES:
-        git("cat-file", "-e", f"{new}:{path}")
+        if path not in files:
+            raise RuntimeError(f"Missing {path} in data revision {new}.")
+
+    def merge():
+        git("merge", "--ff-only", "--quiet", new)
+        check_data_files()
 
     def restore():
         head = data_revision()
@@ -162,7 +185,7 @@ def update_data(old):
             raise RuntimeError("Data HEAD moved during deployment.")
 
     print(f"Updating data from {old} to {new}", flush=True)
-    restart(lambda: git("merge", "--ff-only", "--quiet", new), restore)
+    restart(merge, restore)
     print(f"Discord ready with data {new}")
 
 
@@ -179,9 +202,7 @@ def deploy(action, name=None):
     if action == "data":
         update_data(revision)
         return
-    for path in DATA_FILES:
-        if not (ROOT / "data" / path).is_file():
-            raise RuntimeError(f"Missing {path} in the data checkout.")
+    check_data_files()
     if action == "check":
         return
     directory = release(name)

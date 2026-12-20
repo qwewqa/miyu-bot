@@ -43,7 +43,16 @@ def git(repo, *args):
 def revision(repo):
     if not (repo / ".git").exists():
         raise SystemExit(f"Missing checkout: {repo}")
-    if git(repo, "status", "--porcelain", "--ignore-submodules=all"):
+    if git(
+        repo,
+        "status",
+        "--porcelain",
+        "--ignore-submodules=all",
+        "--",
+        ".",
+        ":(top,exclude).idea",
+        ":(top,exclude).vscode",
+    ):
         raise SystemExit(f"Commit or set aside changes in {repo} first.")
     return git(repo, "rev-parse", "HEAD").decode().strip()
 
@@ -112,8 +121,7 @@ def main():
 
     if args.action in ("code", "stage"):
         name, payload = package(BOT)
-        # Only the remote Linux shell interprets this command. The release
-        # name consists of a UTC timestamp and two Git object IDs.
+        # The remote shell receives only a generated name and a fixed action.
         command = (
             "set -eu; cd /opt/miyu/releases; "
             f"mkdir {name}; cd {name}; tar -xzf -; "
@@ -127,7 +135,7 @@ def main():
         if args.release:
             remote.append(args.release)
         command = shlex.join(remote)
-    # The service account must be able to read both staged code and Git updates.
+    # The service runs under a different account and needs to read new files.
     result = subprocess.run(
         [
             "ssh",

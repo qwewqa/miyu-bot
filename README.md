@@ -50,17 +50,17 @@ sh gradlew updateAssets --args="<version-hash> jp" -PcardArtBucket=BUCKET_NAME
 
 After a successful update, the publisher compares the regional bundles, dependencies and render settings against the existing S3 filenames. It renders and uploads only missing files. Commit the resulting `jp/card-art.json` or `en/card-art.json` alongside that region's other data, outside `docs/`. Existing objects stay available for old Discord messages.
 
-For a first publication, a retry or a renderer change, run the publisher directly from `miyu-bot`. A change to a shared bundle can require rendering every card that uses it. Check the count with `--dry-run` before a large rebuild. Remove the flag to publish. Run both regions for a first publication or a change that affects both.
+For the initial upload, a retry or a renderer change, run the publisher from `miyu-bot` once per affected region. A shared bundle change can invalidate every card that uses it. Check the count with `--dry-run`, then remove the flag to publish.
 
 ```sh
 uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME --dry-run
 ```
 
-A failed run leaves the previous regional index in place. Retry before committing the data. A retry reuses successful uploads, even on a machine with an empty cache.
+If a run fails, the previous regional index stays in place. Rerun the command before committing the data. It reuses successful uploads, even on a machine with an empty cache.
 
 #### Serving hosted cards
 
-Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. On each data update, pull the regional indexes along with the masters and reload the bot's assets or restart. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
+Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. For each regional update, [deploy the data](DEPLOY.md) or pull the masters and indexes together and reload the bot's assets. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
 
 The published index takes precedence for its region. The bot can still attach matching MP4s from `card-art/`. With no published index for a region it uses the local `card-art/index.json` and available files. In that case, set the URL only if you have also hosted the local files. An empty or absent `card_art_url` enables local attachments only.
 
@@ -98,7 +98,7 @@ Both video variants are silent H.264 at 1528 × 1016 and 30 fps. They use Level 
 
 Each HTML file contains a standalone WebGL 2 player and the card's textures and motion. It plays continuously at the browser's refresh rate. Save it from the viewer to play offline. NV clocks use device time. Settings show the available overrides for the card, including the date, watch, birthday frame, weather and gauges. Unavailable account and weather data stay blank or show the card's unavailable indicator until set manually.
 
-In a full build, 2,380 JP and EN entries shared 1,297 standard videos, 36 birthday videos and 1,297 pages. The videos used 23.1 GiB and the pages used 4.5 GiB. The median standard video was 16.9 MiB. Only 144 standard videos fit a 10 MiB upload limit, so hosting matters even for video playback.
+In one build, 2,380 JP and EN entries shared 1,297 standard videos, 36 birthday videos and 1,297 pages. The videos used 23.1 GiB and the pages used 4.5 GiB. Only 144 standard videos fit a 10 MiB upload limit. For most cards, Discord users need the hosted link.
 
 For manual hosting, copy the MP4 and HTML files under their original names. Serve them as `video/mp4` and `text/html; charset=utf-8`. Allow inline scripts and styles and enable HTML compression. Keep the indexes private.
 
@@ -148,7 +148,7 @@ uv run --locked --env-file .env python -m tortoise migrate --dry-run
 uv run --locked --env-file .env python -m tortoise migrate
 ```
 
-`0001_initial` creates the seven application tables. An existing Aerich database must be backed up, restored in isolation and compared with the baseline first. Only a verified matching schema can record `0001_initial` as already applied. `0002_channel_loop_index` adds an index on `channel.loop`. Never reverse the initial migration against retained data.
+`0001_initial` creates the seven application tables. Before marking it as applied on an existing Aerich database, restore a backup in isolation and verify that the schema matches the baseline. `0002_channel_loop_index` adds an index on `channel.loop`. Never reverse `0001_initial` against retained data.
 
 ## Documentation
 

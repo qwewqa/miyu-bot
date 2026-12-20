@@ -80,6 +80,20 @@ def test_package_only_committed_runtime_and_pinned_chart(tmp_path):
         deploy.package(bot)
 
 
+def test_revision_ignores_only_root_ide_settings(tmp_path):
+    head = checkout(tmp_path, [".idea/modules.xml", "main.py"])
+    (tmp_path / ".idea/modules.xml").write_text("changed")
+    deploy.git(tmp_path, "add", ".idea/modules.xml")
+    (tmp_path / ".vscode").mkdir()
+    (tmp_path / ".vscode/settings.json").write_text("{}")
+    assert deploy.revision(tmp_path) == head
+    nested = tmp_path / "pkg/.idea"
+    nested.mkdir(parents=True)
+    (nested / "settings.xml").write_text("untracked")
+    with pytest.raises(SystemExit, match="changes"):
+        deploy.revision(tmp_path)
+
+
 @pytest.mark.parametrize("action", ["check", "data"])
 def test_ssh_sets_remote_permissions_without_a_local_shell(monkeypatch, action):
     monkeypatch.setattr(sys, "argv", ["deploy.py", "miyu-test", action])
@@ -211,7 +225,31 @@ def test_missing_regional_index_keeps_service_running(service, producer):
     (producer / "en/card-art.json").unlink()
     commit(producer)
     old = host.data_revision()
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(RuntimeError, match="Missing en/card-art.json"):
+        host.update_data(old)
+    assert host.data_revision() == old
+    service.assert_not_called()
+
+
+def test_sparse_checkout_must_include_new_indexes(service, producer):
+    data = host.ROOT / "data"
+    deploy.git(data, "sparse-checkout", "set", "--no-cone", "/*", "!/en/card-art.json")
+    old = host.data_revision()
+    (producer / "jp/card-art.json").write_bytes(b"published")
+    commit(producer)
+    with pytest.raises(RuntimeError, match="Missing en/card-art.json.*Restored"):
+        host.update_data(old)
+    assert host.data_revision() == old
+    assert service.call_args_list == [call("stop"), call("start")]
+
+
+def test_divergent_data_keeps_service_running(service, producer):
+    (producer / "jp/card-art.json").write_bytes(b"published")
+    commit(producer)
+    data = host.ROOT / "data"
+    (data / "jp/card-art.json").write_bytes(b"local")
+    old = commit(data)
+    with pytest.raises(RuntimeError, match="Cannot fast-forward"):
         host.update_data(old)
     assert host.data_revision() == old
     service.assert_not_called()

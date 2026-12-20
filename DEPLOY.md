@@ -241,7 +241,7 @@ On Linux, install systemd, sudo, Git, tar, Python 3.8 or later, uv, FFmpeg, Opus
 2. Add each maintainer's public key on its own line in `~deploy/.ssh/authorized_keys`. Anyone with this login can deploy code that runs with the bot token.
 3. Finish [local SSH setup](#local-setup). Check that `ssh miyu-prod "uv --version"` works in a non-interactive session, then [install Python](#python-on-the-host).
 4. Register a separate SSH key for `deploy` as a read-only deploy key on `miyu-data`. Verify the Git host key. As `deploy`, clone `master` into `/opt/miyu/data` or link that path to the new checkout on the data volume. Include complete `jp/` and `en/` directories. You can omit `docs/`.
-5. Give `miyu` read and directory traversal access to the releases, Python installation and data. New files use `umask 022`. Protect the data directory or its symlink target with `deploy:miyu`, mode `0750`.
+5. Give `miyu` read and directory traversal access to the releases, Python installation and data. New files use `umask 022`. Protect the data directory or its symlink target with `deploy:miyu`, mode `0750`. Keep the checkout's `.git` directory private to `deploy`, mode `0700`.
 
 Check free space and inodes with `df -h /opt/miyu/data` and `df -i /opt/miyu/data` before large updates. If two checkouts share hard links, let Git replace files. Editing them in place or changing their permissions affects both copies.
 
@@ -267,7 +267,7 @@ In `config.json`, set `card_art_url` to the public directory, for example `https
 
 ### Systemd unit
 
-Save `miyu.service` outside systemd's unit directories until [activation](#activate-the-release). If the data lives on a separate mount, use the actual mount path for `RequiresMountsFor`.
+Save `miyu.service` outside systemd's unit directories until [activation](#activate-the-release). Keep the runtime and data outside home directories. If `/opt/miyu/data` is a symlink to another volume, set `RequiresMountsFor` to the absolute path of the checkout on that volume.
 
 ```ini
 [Unit]
@@ -287,10 +287,15 @@ ExecStart=/opt/miyu/current/miyu-bot/.venv/bin/python -Bu main.py
 TimeoutStartSec=240
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+ProtectHome=yes
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+If the old data checkout stays on the same host, add `InaccessiblePaths=-/path/to/old/checkout` under `[Service]`. Substitute the old checkout's path. Leave the shared mount and the new checkout accessible.
 
 ### First deployment
 

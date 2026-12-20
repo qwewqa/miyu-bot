@@ -2,7 +2,7 @@
 
 A Discord utility bot for D4DJ Groovy Mix. See the [command guide](https://miyu-docs.qwewqa.xyz/) or [invite the public bot](https://discord.com/api/oauth2/authorize?client_id=789314370999287808&permissions=388160&scope=bot).
 
-See [Deploying Miyu](DEPLOY.md) for the manual release command, host setup and rollback.
+For server setup, code releases, regional game updates and recovery, see [Deploying Miyu](DEPLOY.md).
 
 ## Local development
 
@@ -42,41 +42,17 @@ Use `cards $animated` to list cards with a playable video in the selected region
 
 #### Publishing with regional updates
 
-For routine JP or EN updates, follow `miyu-next/README.md` for the Gradle task, static exports, and `miyu-data` commit. Publishing needs no SSH access to the bot host. A maintainer with host access can then [apply the data](DEPLOY.md#routine-updates).
-
-For an initial upload, a retry, or a renderer change, run `publish_card_art.py` from `miyu-bot`. You need `uv`, the [rendering tools](#rendering-a-local-cache), and a current AWS CLI v2 with `s3api put-object --if-none-match` support.
-
-Configure the bucket's region and set `AWS_PROFILE` for a named profile. Your AWS identity needs `s3:ListBucket` on the bucket and `s3:PutObject` on `card-art/*`. If you publish only animated cards, you can limit listing to the `card-art/` prefix.
-
-For an initial upload or a renderer change, check that `../miyu-next/assets` is clean on `master` with no unpushed commits and run `git -C ../miyu-next/assets pull --ff-only origin master`. Skip the pull when retrying an interrupted update.
-
-Run once per affected region, replacing `BUCKET_NAME` with the S3 bucket name and `jp` with `en` for EN. A shared bundle change can affect every card that uses it. Preview counts first with `--dry-run`.
-
-```sh
-uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME --dry-run
-```
-
-Run without `--dry-run` to publish. The count line prints before rendering starts, so wait for the command to exit cleanly.
-
-```sh
-uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME
-```
-
-The script compares the bundles, dependencies, and render settings against `card-art/`, renders missing files, verifies uploads, and writes `jp/card-art.json` or `en/card-art.json`. Existing Discord links keep working.
-
-If publishing fails, the previous index stays intact. Rerun before committing `miyu-data`. Completed uploads are reused even with an empty local cache.
-
-For an initial upload, publish both regions and commit both indexes together. For a renderer change, commit the affected indexes. Push `master` from `../miyu-next/assets` and send the commit ID from `git -C ../miyu-next/assets rev-parse HEAD` to the maintainer applying the data.
+Follow [Publishing](DEPLOY.md#publishing) for regional updates, retries and renderer changes. Once the files are online and the data commit is on `master`, a maintainer with SSH access can [apply the update](DEPLOY.md#apply-published-data).
 
 #### Serving hosted cards
 
-Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. For each regional update, [deploy the data](DEPLOY.md#routine-updates). On hosts without `deploy.py`, pull the masters and indexes together and reload the bot's assets. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
+Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. On hosts without `deploy.py`, pull the masters and indexes together and reload the bot's assets. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
 
-The published index takes precedence for its region. The bot can still attach matching MP4s from `card-art/`. With no published index for a region it uses the local `card-art/index.json` and available files. In that case, set the URL only if you have also hosted the local files. An empty or absent `card_art_url` enables local attachments only.
+The published index takes precedence for its region. The bot can still attach matching MP4s from `miyu-bot/card-art/`. With no published index for a region it uses the local `card-art/index.json` and available files. In that case, set the URL only if you have also hosted the local files. An empty or absent `card_art_url` enables local attachments only.
 
 #### Rendering a local cache
 
-Use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. If the bot uses a sparse checkout, `--bundle-root /path/to/data` can point to another parent of `jp/` and `en/`. Masters always come from `assets/`.
+Use a machine with OpenGL 3.3 or newer (EGL on Linux), FFmpeg with `libx264`, and the matching regional game data. Under each region's `AssetBundles/Android/`, include `ondemand_premium_card_*`, `premium_card_shared` and `live_notes_shared`. Keep any other referenced effect bundles alongside them. For a sparse checkout, pass `--bundle-root /path/to/data` to `render_card_art.py` to read bundles from a different parent of `jp/` and `en/`. Masters always come from `assets/`.
 
 ```sh
 uv run --locked --group render python render_card_art.py --region jp 040110001
@@ -147,7 +123,9 @@ Wait for `Current server count`, then mention the bot followed by `info` or `hel
 
 ## Database changes
 
-Use [Tortoise migrations](https://tortoise.github.io/migration.html) under `miyu_bot/bot/migrations`. The old `migrations/models/*.sql` and `aerich.ini` are historical records. Some historical scripts drop tables.
+For a production release or an existing Aerich database, follow [Schema changes](DEPLOY.md#schema-changes).
+
+For local development, use [Tortoise migrations](https://tortoise.github.io/migration.html) under `miyu_bot/bot/migrations`. The old `migrations/models/*.sql` and `aerich.ini` are historical records. Some historical scripts drop tables.
 
 ```sh
 uv run --locked --env-file .env python -m tortoise history
@@ -158,7 +136,7 @@ uv run --locked --env-file .env python -m tortoise migrate --dry-run
 uv run --locked --env-file .env python -m tortoise migrate
 ```
 
-`0001_initial` creates the seven application tables. Before marking it as applied on an existing Aerich database, restore a backup in isolation and verify that the schema matches the baseline. `0002_channel_loop_index` adds an index on `channel.loop`. Never reverse `0001_initial` against retained data.
+Never reverse `0001_initial` on a populated database. It would drop all seven application tables.
 
 ## Documentation
 

@@ -42,13 +42,21 @@ Use `cards $animated` to list cards with a playable video in the selected region
 
 #### Publishing with regional updates
 
-Run the Kotlin `updateAssets` task on the producer with a full data checkout. Keep `miyu-next`, `miyu-bot` and `d4dj-utils` beside each other. The producer needs uv, the rendering tools below and an AWS CLI v2 profile with permission to list the bucket's `card-art/` prefix and put objects there. Set `ORG_GRADLE_PROJECT_cardArtBucket` in the producer environment or supply the bucket for one run from `miyu-next`.
+Publishing a region requires access to the producer and data repositories. You can publish without an SSH login on the bot host.
+
+- Keep `miyu-next`, `miyu-bot` and `d4dj-utils` beside each other. Use a full `miyu-data` checkout at `miyu-next/assets/`, including `docs/`, with permission to push to `master`.
+- Install JDK 17, `vgmstream-cli`, `pngquant`, uv and the [rendering tools](#rendering-a-local-cache).
+- Ask the bucket owner for the bucket name and access for your own AWS identity. Use a current AWS CLI v2 with a profile for the bucket's region. Set `AWS_PROFILE` to select a named profile. The publisher needs `s3:ListBucket` limited to the `card-art/` prefix and `s3:PutObject` on `card-art/*`.
+
+From `miyu-next`, pass the game's asset version hash and region (`jp` or `en`). Use `.\gradlew.bat` in place of `sh gradlew` on Windows. Set `ORG_GRADLE_PROJECT_cardArtBucket` for recurring updates or pass the bucket for one run.
 
 ```sh
 sh gradlew updateAssets --args="<version-hash> jp" -PcardArtBucket=BUCKET_NAME
 ```
 
-After a successful update, the publisher compares the regional bundles, dependencies and render settings against the existing S3 filenames. It renders and uploads only missing files. Commit the resulting `jp/card-art.json` or `en/card-art.json` alongside that region's other data, outside `docs/`. Existing objects stay available for old Discord messages.
+After a successful update, the publisher compares the regional bundles, dependencies and render settings against the existing S3 filenames. It renders and uploads only missing files. Existing objects stay available for old Discord messages.
+
+Commit `jp/card-art.json` or `en/card-art.json` with that region's other data. Push `miyu-data`'s `master` branch and share the commit ID with the maintainer who will [apply the data](DEPLOY.md#routine-updates).
 
 For the initial upload, a retry or a renderer change, run the publisher from `miyu-bot` once per affected region. A shared bundle change can invalidate every card that uses it. Check the count with `--dry-run`, then remove the flag to publish.
 
@@ -60,7 +68,7 @@ If a run fails, the previous regional index stays in place. Rerun the command be
 
 #### Serving hosted cards
 
-Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. For each regional update, [deploy the data](DEPLOY.md) or pull the masters and indexes together and reload the bot's assets. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
+Set `card_art_url` in the bot's `config.json` to the public directory, for example `https://miyu-data.qwewqa.xyz/card-art/`. Restart after changing configuration. For each regional update, [deploy the data](DEPLOY.md#routine-updates). On hosts without `deploy.py`, pull the masters and indexes together and reload the bot's assets. Include `/jp/card-art.json` and `/en/card-art.json` in sparse checkouts. The bot needs no AWS credentials, renderer or local media for hosted playback.
 
 The published index takes precedence for its region. The bot can still attach matching MP4s from `card-art/`. With no published index for a region it uses the local `card-art/index.json` and available files. In that case, set the URL only if you have also hosted the local files. An empty or absent `card_art_url` enables local attachments only.
 
@@ -74,7 +82,7 @@ uv run --locked --group render python render_card_art.py --all --jobs 2
 uv run --locked python check_bot.py --commands --reload-assets
 ```
 
-For a sparse Git checkout, export the card bundles without changing checkout patterns. Use a clean index that matches the masters. A partial clone may download the selected files. For a single card, replace the nine question marks with its zero-padded ID and pass that ID instead of `--all`.
+For a sparse Git checkout, use a POSIX shell to export the card bundles without changing checkout patterns. Use a clean index that matches the masters. A partial clone may download the selected files. For a single card, replace the nine question marks with its zero-padded ID and pass that ID instead of `--all`.
 
 ```sh
 bundles=$(mktemp -d)

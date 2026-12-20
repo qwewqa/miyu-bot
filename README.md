@@ -42,29 +42,31 @@ Use `cards $animated` to list cards with a playable video in the selected region
 
 #### Publishing with regional updates
 
-Publishing a region requires access to the producer and data repositories. You can publish without an SSH login on the bot host.
+For routine JP or EN updates, follow `miyu-next/README.md` for the Gradle task, static exports, and `miyu-data` commit. Publishing needs no SSH access to the bot host. A maintainer with host access can then [apply the data](DEPLOY.md#routine-updates).
 
-- Keep `miyu-next`, `miyu-bot` and `d4dj-utils` beside each other. Use a full `miyu-data` checkout at `miyu-next/assets/`, including `docs/`, with permission to push to `master`.
-- Install JDK 17, `vgmstream-cli`, `pngquant`, uv and the [rendering tools](#rendering-a-local-cache).
-- Ask the bucket owner for the bucket name and access for your own AWS identity. Use a current AWS CLI v2 with a profile for the bucket's region. Set `AWS_PROFILE` to select a named profile. The publisher needs `s3:ListBucket` limited to the `card-art/` prefix and `s3:PutObject` on `card-art/*`.
+For an initial upload, a retry, or a renderer change, run `publish_card_art.py` from `miyu-bot`. You need `uv`, the [rendering tools](#rendering-a-local-cache), and a current AWS CLI v2 with `s3api put-object --if-none-match` support.
 
-From `miyu-next`, pass the game's asset version hash and region (`jp` or `en`). Use `.\gradlew.bat` in place of `sh gradlew` on Windows. Set `ORG_GRADLE_PROJECT_cardArtBucket` for recurring updates or pass the bucket for one run.
+Configure the bucket's region and set `AWS_PROFILE` for a named profile. Your AWS identity needs `s3:ListBucket` on the bucket and `s3:PutObject` on `card-art/*`. If you publish only animated cards, you can limit listing to the `card-art/` prefix.
 
-```sh
-sh gradlew updateAssets --args="<version-hash> jp" -PcardArtBucket=BUCKET_NAME
-```
+For an initial upload or a renderer change, check that `../miyu-next/assets` is clean on `master` with no unpushed commits and run `git -C ../miyu-next/assets pull --ff-only origin master`. Skip the pull when retrying an interrupted update.
 
-After a successful update, the publisher compares the regional bundles, dependencies and render settings against the existing S3 filenames. It renders and uploads only missing files. Existing objects stay available for old Discord messages.
-
-Commit `jp/card-art.json` or `en/card-art.json` with that region's other data. Push `miyu-data`'s `master` branch and share the commit ID with the maintainer who will [apply the data](DEPLOY.md#routine-updates).
-
-For the initial upload, a retry or a renderer change, run the publisher from `miyu-bot` once per affected region. A shared bundle change can invalidate every card that uses it. Check the count with `--dry-run`, then remove the flag to publish.
+Run once per affected region, replacing `BUCKET_NAME` with the S3 bucket name and `jp` with `en` for EN. A shared bundle change can affect every card that uses it. Preview counts first with `--dry-run`.
 
 ```sh
 uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME --dry-run
 ```
 
-If a run fails, the previous regional index stays in place. Rerun the command before committing the data. It reuses successful uploads, even on a machine with an empty cache.
+Run without `--dry-run` to publish. The count line prints before rendering starts, so wait for the command to exit cleanly.
+
+```sh
+uv run --locked --group render python publish_card_art.py ../miyu-next/assets jp --bucket BUCKET_NAME
+```
+
+The script compares the bundles, dependencies, and render settings against `card-art/`, renders missing files, verifies uploads, and writes `jp/card-art.json` or `en/card-art.json`. Existing Discord links keep working.
+
+If publishing fails, the previous index stays intact. Rerun before committing `miyu-data`. Completed uploads are reused even with an empty local cache.
+
+For an initial upload, publish both regions and commit both indexes together. For a renderer change, commit the affected indexes. Push `master` from `../miyu-next/assets` and send the commit ID from `git -C ../miyu-next/assets rev-parse HEAD` to the maintainer applying the data.
 
 #### Serving hosted cards
 
